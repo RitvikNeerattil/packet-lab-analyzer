@@ -1,10 +1,15 @@
+import asyncio
+import logging
 import secrets
 import tempfile
+import traceback
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from ipaddress import IPv4Address
 from pathlib import Path
+from socket import INADDR_ANY
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -22,11 +27,15 @@ from .settings import Settings
 from .store import FAILURES, Store
 from .upload import demo_parts, parts, write_upload
 
+logger = logging.getLogger(__name__)
+
 ERRORS = {
     400: ("BAD_REQUEST", "Expected one multipart file field."),
     401: ("UNAUTHORIZED", "A valid access key is required."),
     403: ("INVALID_DELETE_TOKEN", "Invalid delete token."),
     404: ("NOT_FOUND", "Resource not found."),
+    405: ("METHOD_NOT_ALLOWED", "Method not allowed."),
+    408: ("UPLOAD_TIMEOUT", "Upload exceeded the time limit."),
     409: ("ANALYSIS_NOT_READY", "Analysis is still processing."),
     410: ("ANALYSIS_EXPIRED", "Analysis has expired."),
     413: ("FILE_TOO_LARGE", "Upload exceeds the size limit."),
@@ -39,7 +48,7 @@ ERRORS = {
 
 
 def error(status: int, detail: str = "", headers: Mapping[str, str] | None = None) -> JSONResponse:
-    code, message = ERRORS.get(status, ERRORS[400])
+    code, message = ERRORS.get(status, ("HTTP_ERROR", "Request could not be completed."))
     return JSONResponse({"error": {"code": code, "message": detail or message}}, status, headers)
 
 
@@ -91,7 +100,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = error(503)
         except ClientDisconnect:
             response = error(400)
-        except Exception:
+        except Exception as exc:
+            frame = traceback.extract_tb(exc.__traceback__, limit=-1)[0]
+            route = getattr(request.scope.get("route"), "path", "unmatched")
+            logger.error(
+                "%s at %s:%d route=%s",
+                type(exc).__name__,
+                Path(frame.filename).name,
+                frame.lineno,
+                route,
+            )
             response = error(500)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -147,7 +165,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         try:
             with tempfile.NamedTemporaryFile(dir=cfg.upload_dir, delete=False) as file:
                 path = Path(file.name)
-                size = await write_upload(file.file, chunks, cfg.max_upload_bytes)
+                deadline = asyncio.timeout(cfg.upload_timeout_seconds)
+                try:
+                    async with deadline:
+                        size = await write_upload(file.file, chunks, cfg.max_upload_bytes)
+                except TimeoutError:
+                    if not deadline.expired():
+                        raise
+                    raise HTTPException(408) from None
             id = secrets.token_hex(16)
             token = secrets.token_hex(32)
             now = datetime.now(UTC)
@@ -244,4 +269,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
 
 def main() -> None:
-    uvicorn.run(create_app(), proxy_headers=False, access_log=False)
+    uvicorn.run(
+        create_app(),
+        host=str(IPv4Address(INADDR_ANY)),
+        proxy_headers=False,
+        access_log=False,
+    )

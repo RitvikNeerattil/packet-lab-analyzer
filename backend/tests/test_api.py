@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import Iterator
+from ipaddress import IPv4Address
 from unittest.mock import Mock
 
 import pytest
@@ -9,7 +10,7 @@ from pydantic import ValidationError
 from starlette.types import Message
 
 from packetlab_backend.admission import Admission
-from packetlab_backend.api import create_app
+from packetlab_backend.api import create_app, main
 from packetlab_backend.settings import Settings
 from packetlab_backend.upload import MAGIC
 
@@ -56,10 +57,11 @@ def test_reject(client: TestClient, cfg: Settings, body: bytes, status: int, cod
     assert not list(cfg.upload_dir.iterdir())
 
 
-@pytest.mark.parametrize("length", [None, b"1", b"disconnect"])
+@pytest.mark.parametrize("length", [None, b"1", b"disconnect", b"slow"])
 def test_stream(cfg: Settings, monkeypatch: pytest.MonkeyPatch, length: bytes | None) -> None:
     monkeypatch.setattr(Admission, "check", Mock())
-    app = create_app(cfg)
+    assert cfg.upload_timeout_seconds == 300
+    app = create_app(cfg.model_copy(update={"upload_timeout_seconds": 1}))
     headers = [(b"content-type", TYPE.encode())]
     if length == b"1":
         headers.append((b"content-length", length))
@@ -72,6 +74,9 @@ def test_stream(cfg: Settings, monkeypatch: pytest.MonkeyPatch, length: bytes | 
     sent: list[Message] = []
 
     async def receive() -> Message:
+        if length == b"slow" and len(messages) == 1:
+            assert list(cfg.upload_dir.iterdir())
+            await asyncio.sleep(2)
         return messages.pop(0) if messages else {"type": "http.disconnect"}
 
     async def send(message: Message) -> None:
@@ -93,7 +98,11 @@ def test_stream(cfg: Settings, monkeypatch: pytest.MonkeyPatch, length: bytes | 
             send,
         )
     )
-    assert sent[0]["status"] == (400 if length == b"disconnect" else 413)
+    if length == b"slow":
+        assert sent[0]["status"] == 408
+        assert b"UPLOAD_TIMEOUT" in sent[1]["body"]
+    else:
+        assert sent[0]["status"] == (400 if length == b"disconnect" else 413)
     assert not list(cfg.upload_dir.iterdir())
 
 
@@ -119,10 +128,17 @@ def test_settings_and_key(cfg: Settings, monkeypatch: pytest.MonkeyPatch) -> Non
         Settings()
 
 
-def test_internal(client: TestClient, cfg: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_internal(
+    caplog: pytest.LogCaptureFixture,
+    client: TestClient,
+    cfg: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(Admission, "submit", Mock(side_effect=RuntimeError("private")))
     r = client.post(URL, files={"file": ("private", bytes.fromhex("a1b2c3d4"))})
     assert r.status_code == 500 and r.json()["error"]["code"] == "INTERNAL_ERROR"
+    assert "RuntimeError at mock.py:" in caplog.text and "route=" + URL in caplog.text
+    assert "private" not in caplog.text and "Traceback" not in caplog.text
     assert "private" not in r.text and not list(cfg.upload_dir.iterdir())
 
 
@@ -142,3 +158,37 @@ def test_spoofed_proxy(cfg: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
     with TestClient(create_app(cfg), client=("192.0.2.10", 1234)) as client:
         client.post(URL, headers={"X-Forwarded-For": "198.51.100.10"})
     check.assert_called_once_with("192.0.2.10")
+
+
+def test_bind(cfg: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = Mock()
+    monkeypatch.setattr("uvicorn.run", run)
+    main()
+    assert IPv4Address(run.call_args.kwargs["host"]).is_unspecified
+    assert not run.call_args.kwargs["proxy_headers"]
+
+
+def test_method(client: TestClient) -> None:
+    r = client.put(URL)
+    assert r.status_code == 405 and r.json()["error"]["code"] == "METHOD_NOT_ALLOWED"
+
+
+def test_ipv6(cfg: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
+    check = Mock()
+    monkeypatch.setattr(Admission, "check", check)
+    for peer in ("2001:db8::1", "2001:db8::2"):
+        with TestClient(create_app(cfg), client=(peer, 1234)) as client:
+            client.post(URL)
+        check.assert_called_with("2001:db8::/64")
+
+
+def test_log_template(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(
+        "packetlab_backend.store.Store.lookup", Mock(side_effect=RuntimeError("private"))
+    )
+    id = "a" * 32
+    assert client.get(URL + "/" + id).status_code == 500
+    assert "route=" + URL + "/{id}" in caplog.text
+    assert id not in caplog.text and "private" not in caplog.text

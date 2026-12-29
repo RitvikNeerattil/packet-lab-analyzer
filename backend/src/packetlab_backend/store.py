@@ -12,7 +12,7 @@ c = jobs.c
 FAILURES = {
     "CORRUPT_CAPTURE": "Capture data is corrupt.",
     "UNSUPPORTED_LINK_TYPE": "Unsupported link type.",
-    "PARSE_TIMEOUT": "Capture parsing exceeded the 120s wall-clock limit.",
+    "PARSE_TIMEOUT": "Capture parsing exceeded the wall-clock limit.",
     "PARSER_OOM": "Parser exceeded its memory limit.",
     "PARSER_UNAVAILABLE": "Parser unavailable.",
     "INTERNAL_ERROR": "Analysis could not be completed.",

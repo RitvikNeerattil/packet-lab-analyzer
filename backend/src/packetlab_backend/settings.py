@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     upload_dir: Path
     demo_dir: Path
     max_upload_bytes: PositiveInt = 52428800
+    upload_timeout_seconds: PositiveInt = 300
     max_packets: PositiveInt = 1000000
     retention_days: PositiveInt = Field(default=7, le=36500)
     rate_limit_uploads: PositiveInt = 10
