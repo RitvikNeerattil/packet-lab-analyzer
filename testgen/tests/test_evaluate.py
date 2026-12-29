@@ -1,7 +1,13 @@
+import json
+from pathlib import Path
+
 import pytest
 
+from packetlab_engine.model import FindingType
 from packetlab_testgen import evaluate
-from packetlab_testgen.evaluate import Outcome, mistakes, report, run_one, score
+from packetlab_testgen.evaluate import Outcome, mistakes, report, run_one, run_split, score
+
+ROOT = Path(__file__).parents[2]
 
 REAL = frozenset({("tcp_zero_window", "a"), ("dns_failure", "b")})
 
@@ -51,3 +57,12 @@ def test_blind_engine_is_reported_as_blind(monkeypatch: pytest.MonkeyPatch) -> N
     data = report("dev", [run_one("MIX-01", "dev", 0)])
     assert data["micro"]["recall"] == 0.0  # type: ignore[index]
     assert data["micro"]["precision"] is None  # type: ignore[index]
+
+
+def test_published_accuracy_is_what_the_engine_scores_now() -> None:
+    """Recompute the held-out report. A changed score must change the published file."""
+    data = json.loads(json.dumps(report("held-out", run_split("held-out"))))
+    published = json.loads((ROOT / "docs/accuracy/held-out.json").read_text("utf-8"))
+    assert data == published
+    assert {row["type"] for row in data["per_type"]} == {t.value for t in FindingType}
+    assert all(row["precision"] is not None for row in data["per_type"])
