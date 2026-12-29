@@ -52,7 +52,7 @@ def test_written_file_keeps_order_time_and_original_length(tmp_path: Path) -> No
     cap.add(5, arp(host, cap.ip4()))
     cap.add(2, arp(host, cap.ip4()), snaplen=20)
     path = tmp_path / "out.pcap"
-    cap.write(path)
+    cap.write_pcap(path, nano=True)
     records = list(RawPcapReader(str(path)))
     assert [len(data) for data, _ in records] == [42, 20]
     assert [meta.wirelen for _, meta in records] == [42, 42]

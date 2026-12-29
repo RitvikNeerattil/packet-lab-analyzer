@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from scapy.layers.inet import IP, TCP, UDP
-from scapy.layers.inet6 import IPv6
+from scapy.layers.inet6 import IPv6, IPv6ExtHdrFragment
 from scapy.layers.l2 import ARP, Dot1AD, Dot1Q, Ether
 
 SECOND = 1_000_000_000
@@ -16,6 +16,10 @@ MS = 1_000_000
 BROADCAST = "ff:ff:ff:ff:ff:ff"
 ZERO_MAC = "00:00:00:00:00:00"
 EPOCH_NS = 1_767_225_600 * SECOND  # 2026-01-01T00:00:00Z
+
+LAN_A = "192.0.2"
+LAN_B = "198.51.100"
+WAN = "203.0.113"
 
 type Label = tuple[str, str]
 type Tag = tuple[int, int]  # (tpid, vid)
@@ -57,8 +61,8 @@ class Capture:
     def ip4(self, net: str = "192.0.2") -> str:
         return self._unique(lambda: f"{net}.{self.rng.randint(1, 254)}")
 
-    def ip6(self) -> str:
-        return self._unique(lambda: f"2001:db8::{self.rng.randint(1, 0xFFFF):x}")
+    def ip6(self, net: int = 1) -> str:
+        return self._unique(lambda: f"2001:db8:{net}::{self.rng.randint(1, 0xFFFF):x}")
 
     def mac(self) -> str:
         return self._unique(lambda: f"00:00:5e:00:53:{self.rng.randint(0, 255):02x}")
@@ -66,8 +70,16 @@ class Capture:
     def host(self, net: str = "192.0.2") -> Host:
         return Host(self.ip4(net), self.mac())
 
-    def host6(self) -> Host:
-        return Host(self.ip6(), self.mac())
+    def host6(self, net: int = 1) -> Host:
+        return Host(self.ip6(net), self.mac())
+
+    def vid(self, low: int = 1, high: int = 4094) -> int:
+        return int(self._unique(lambda: str(self.rng.randint(low, high))))
+
+    def jitter(self, limit_ns: int) -> int:
+        """Whole microseconds, so classic pcap can hold the result exactly."""
+        limit = limit_ns // 1000
+        return self.rng.randint(-limit, limit) * 1000
 
     def port(self) -> int:
         return int(self._unique(lambda: str(self.rng.randint(49152, 65535))))
@@ -89,6 +101,12 @@ class Capture:
         self.frames.append(Frame(EPOCH_NS + t_ns, kept, len(raw)))
         return raw
 
+    def rewind(self, first: int, last: int, by_ns: int) -> None:
+        """Move the clock of some frames back without changing capture order."""
+        for i in range(first, last + 1):
+            frame = self.frames[i]
+            self.frames[i] = Frame(frame.ts_ns - by_ns, frame.data, frame.wire_len)
+
     def sort(self) -> None:
         """Interleave traffic that was written flow by flow. Stable for equal times."""
         self.frames.sort(key=lambda frame: frame.ts_ns)
@@ -97,14 +115,36 @@ class Capture:
     def end_ns(self) -> int:
         return max((f.ts_ns for f in self.frames), default=EPOCH_NS) - EPOCH_NS
 
-    def write(self, path: Path) -> None:
-        """Write classic pcap with nanosecond timestamps, preserving frame order."""
+    def write_pcap(self, path: Path, *, nano: bool) -> None:
+        """Classic pcap. Microsecond files refuse times they cannot hold exactly."""
         with path.open("wb") as out:
-            out.write(struct.pack("<IHHiIII", 0xA1B23C4D, 2, 4, 0, 0, 262_144, 1))
+            magic = 0xA1B23C4D if nano else 0xA1B2C3D4
+            out.write(struct.pack("<IHHiIII", magic, 2, 4, 0, 0, 262_144, 1))
             for frame in self.frames:
-                sec, nsec = divmod(frame.ts_ns, SECOND)
-                out.write(struct.pack("<IIII", sec, nsec, len(frame.data), frame.wire_len))
+                sec, rest = divmod(frame.ts_ns, SECOND)
+                if not nano:
+                    rest, lost = divmod(rest, 1000)
+                    if lost:
+                        raise ValueError("scenario needs nanosecond precision")
+                out.write(struct.pack("<IIII", sec, rest, len(frame.data), frame.wire_len))
                 out.write(frame.data)
+
+    def write_pcapng(self, path: Path) -> None:
+        """Minimal pcapng: section header, one interface with ns resolution, packets."""
+
+        def block(kind: int, body: bytes) -> bytes:
+            total = len(body) + 12
+            return struct.pack("<II", kind, total) + body + struct.pack("<I", total)
+
+        with path.open("wb") as out:
+            out.write(block(0x0A0D0D0A, struct.pack("<IHHq", 0x1A2B3C4D, 1, 0, -1)))
+            resolution = struct.pack("<HHB3xHH", 9, 1, 9, 0, 0)
+            out.write(block(1, struct.pack("<HHI", 1, 0, 262_144) + resolution))
+            for frame in self.frames:
+                high, low = divmod(frame.ts_ns, 2**32)
+                head = struct.pack("<IIIII", 0, high, low, len(frame.data), frame.wire_len)
+                padding = bytes(-len(frame.data) % 4)
+                out.write(block(6, head + frame.data + padding))
 
 
 def ethernet(src: str, dst: str, tags: tuple[Tag, ...] = ()) -> Any:
@@ -247,3 +287,39 @@ class Tcp:
     def payload(self, size: int) -> bytes:
         """Filler with no meaning: a repeated letter, never copied from anywhere."""
         return b"x" * size
+
+
+def fragments(cap: Capture, raw: bytes) -> list[Any]:
+    """Split an untagged IP frame in two at 160 bytes of IP payload."""
+    ether: Any = Ether(raw)
+    version6 = IPv6 in ether
+    ip: Any = ether[IPv6] if version6 else ether[IP]
+    body = bytes(ip.payload)
+    if len(body) <= 160:
+        raise ValueError("payload too small to fragment")
+    ident = cap.rng.randint(1, 0xFFFF)
+    parts: list[Any] = []
+    for offset, more, chunk in ((0, 1, body[:160]), (20, 0, body[160:])):
+        head: Any = Ether(src=ether.src, dst=ether.dst)
+        if version6:
+            head = head / IPv6(src=ip.src, dst=ip.dst, nh=44)
+            head = head / IPv6ExtHdrFragment(nh=ip.nh, offset=offset, m=more, id=ident)
+        else:
+            head = head / IP(
+                src=ip.src, dst=ip.dst, id=ident, proto=ip.proto, flags=more, frag=offset
+            )
+        parts.append(head / chunk)
+    return parts
+
+
+def atomic_fragment(raw: bytes) -> bytes:
+    """Insert an IPv6 fragment header that marks a complete, unfragmented packet."""
+    frame: Any = Ether(raw)
+    ip = frame[IPv6]
+    header = bytes(IPv6ExtHdrFragment(nh=ip.nh, offset=0, m=0, id=1))
+    body = bytes(ip.payload)
+    prefix = raw[: len(raw) - len(body) - 40]
+    fixed = bytearray(raw[len(prefix) : len(prefix) + 40])
+    fixed[4:6] = struct.pack("!H", len(body) + 8)
+    fixed[6] = 44
+    return prefix + bytes(fixed) + header + body
