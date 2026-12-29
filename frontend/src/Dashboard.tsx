@@ -8,9 +8,9 @@ function Warnings({ data: d }: { data: Report }) {
     const [code, item] = w.split(':')
     if (code === 'CAPTURE_CUT_SHORT') return 'The capture ended in an incomplete record.'
     if (code === 'STATS_INCOMPLETE')
-      return human(item) + ' statistics are incomplete. Totals are lower bounds.'
+      return (item ? human(item) : 'Some') + ' statistics are incomplete. Totals are lower bounds.'
     if (code === 'DETECTOR_INCOMPLETE')
-      return human(item) + ' checks reached a limit and may have missed findings.'
+      return (item ? human(item) : 'Some') + ' checks reached a limit and may have missed findings.'
     return human(w)
   })
   if (t.packets_truncated)
@@ -71,7 +71,7 @@ function Evidence({ v, name = '' }: { v: Finding['evidence']; name?: string }) {
   if (typeof v === 'number') {
     if (name.endsWith('_ts')) return time(v)
     if (name.endsWith('_rate')) return fmt(v * 100) + '%'
-    if (name.includes('seq') || name.endsWith('id') || name.includes('port')) return String(v)
+    if (name.includes('seq') || name.endsWith('id') || /(^|_)port$/.test(name)) return String(v)
     return fmt(v)
   }
   return v
@@ -190,7 +190,11 @@ export function Dashboard({ data: d }: { data: Report }) {
   const b = d.timeline_buckets,
     s = d.summary
   const span = range && bounds(b, range)
-  const filtered = d.findings.filter((f) => matches(f, severity, type, span))
+  const chosen = d.findings.filter((f) => matches(f, severity, type))
+  const filtered = chosen.filter((f) => matches(f, '', '', span))
+  const period = span
+    ? fmt(span[0] - b[0].start_ts) + '–' + fmt(span[1] - b[0].start_ts) + ' s'
+    : 'All times'
   return (
     <>
       <Warnings data={d} />
@@ -246,11 +250,7 @@ export function Dashboard({ data: d }: { data: Report }) {
             ))}
           </select>
         </label>
-        <span>
-          {span
-            ? fmt(span[0] - b[0].start_ts) + '–' + fmt(span[1] - b[0].start_ts) + ' s'
-            : 'All times'}
-        </span>
+        <span>{period}</span>
         <button
           onClick={() => {
             select(undefined)
@@ -261,12 +261,13 @@ export function Dashboard({ data: d }: { data: Report }) {
           Clear filters
         </button>
       </div>
-      <Timeline data={d} range={range} select={select} />
+      <Timeline data={d} findings={chosen} range={range} select={select} />
       <section>
         <h2>
           Findings{' '}
           <span className="muted" aria-live="polite">
             {filtered.length} of {d.findings.length}
+            <span className="sr"> findings shown, time range: {period}</span>
           </span>
         </h2>
         {filtered.map((f) => (

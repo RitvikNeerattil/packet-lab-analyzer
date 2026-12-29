@@ -378,6 +378,10 @@ dialog label {
   align-items: end;
   justify-content: center;
 }
+.protocol > span:nth-last-child(-n + 2) {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
 .bucket i,
 .protocol i {
   background: var(--data);
@@ -407,17 +411,12 @@ dialog label {
 .legend {
   margin-top: 14px;
 }
-.tip {
+.readout {
   position: absolute;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 14px);
   right: 0;
-  z-index: 2;
-  background: var(--text);
-  color: var(--surface);
-  padding: 5px 10px;
-  border-radius: 5px;
   font-size: 13px;
-  pointer-events: none;
+  font-variant-numeric: tabular-nums;
 }
 .sr {
   position: absolute;
@@ -432,7 +431,7 @@ dialog label {
 }
 .protocol {
   display: grid;
-  grid-template-columns: 28% 1fr auto;
+  grid-template-columns: 28% 1fr auto minmax(52px, auto);
   gap: 10px;
   position: relative;
   align-items: center;
@@ -442,12 +441,6 @@ dialog label {
 .protocol i {
   height: 12px;
   border-radius: 0 3px 3px 0;
-}
-.protocol .tip {
-  display: none;
-}
-.protocol:is(:hover, :focus) .tip {
-  display: block;
 }
 details {
   border-top: 1px solid var(--line);
@@ -584,11 +577,20 @@ th button {
   .protocol {
     font-size: 13px;
   }
-  .tip {
-    font-size: 12px;
-  }
   th,
   td {
     padding: 6px;
   }
+}
+
+.stats .row > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.drop:has(:disabled) :is(input, .primary) {
+  cursor: wait;
+}
+.drop:has(:disabled) .primary {
+  opacity: 0.6;
 }

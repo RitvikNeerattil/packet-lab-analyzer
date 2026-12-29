@@ -63,13 +63,17 @@ function Theme() {
     </button>
   )
 }
-function Delete({ target }: { target: string }) {
+function Delete({ target, name }: { target: string; name?: string }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [manual, setManual] = useState(!historyList().find((r) => r.id === target))
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  async function remove(token: string) {
+  async function remove() {
+    const token = manual
+      ? dialog.current!.querySelector('input')!.value.trim()
+      : historyList().find((r) => r.id === target)?.delete_token || ''
     setBusy(true)
+    setError('')
     try {
       await api('/analyses/' + target, () => null, { method: 'DELETE', token })
       update(target)
@@ -88,32 +92,38 @@ function Delete({ target }: { target: string }) {
   }
   return (
     <>
-      <button className="danger" onClick={() => dialog.current?.showModal()}>
+      <button
+        className="danger"
+        onClick={() => {
+          setError('')
+          dialog.current?.showModal()
+        }}
+      >
         Delete analysis
       </button>
       <dialog ref={dialog} aria-label="Delete analysis">
         <h2>Delete this analysis?</h2>
-        <p>The results will be permanently removed for everyone with the link.</p>
+        <p>
+          {name && <strong>{name}: </strong>}
+          The results will be permanently removed for everyone with the link.
+        </p>
         {manual && (
           <label>
             Delete token
-            <input type="password" maxLength={64} autoComplete="off" />
+            <input
+              type="password"
+              maxLength={64}
+              autoComplete="off"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !busy) remove()
+              }}
+            />
           </label>
         )}
         {error && <p role="alert">{error}</p>}
         <div className="row">
           <button onClick={() => dialog.current?.close()}>Cancel</button>
-          <button
-            className="danger"
-            disabled={busy}
-            onClick={() =>
-              remove(
-                manual
-                  ? dialog.current!.querySelector('input')!.value.trim()
-                  : historyList().find((r) => r.id === target)?.delete_token || '',
-              )
-            }
-          >
+          <button className="danger" disabled={busy} onClick={remove}>
             Delete permanently
           </button>
         </div>
@@ -132,6 +142,7 @@ function Progress({ n, label }: { n: number; label: string }) {
     </>
   )
 }
+const megabytes = (bytes: number) => fmt(bytes / 2 ** 20) + ' MB'
 function Home() {
   const [settings, set] = useState<ReturnType<typeof config>>()
   const [examples, show] = useState<ReturnType<typeof demos>>([])
@@ -152,11 +163,7 @@ function Home() {
   async function submit(name: string, file?: File, demo?: string) {
     if (busy || !settings) return
     if (file && file.size > settings.max_upload_bytes) {
-      fail(
-        'File too large. Choose a capture up to ' +
-          fmt(settings.max_upload_bytes / 1000000) +
-          ' MB.',
-      )
+      fail('File too large. Choose a capture up to ' + megabytes(settings.max_upload_bytes) + '.')
       return
     }
     const controller = new AbortController()
@@ -256,7 +263,7 @@ function Home() {
           <span>
             PCAP or PCAPNG{' '}
             {settings
-              ? '· Up to ' + fmt(settings.max_upload_bytes / 1000000) + ' MB'
+              ? '· Up to ' + megabytes(settings.max_upload_bytes)
               : '· Checking upload limit…'}
           </span>
           <span className="primary">Choose file</span>
@@ -293,7 +300,7 @@ function Home() {
                 {date(r.created_at)} · Expires {date(r.expires_at)}
               </div>
             </div>
-            <Delete target={r.id} />
+            <Delete target={r.id} name={r.filename} />
           </section>
         ))
       ) : (
@@ -380,7 +387,7 @@ function Workspace({ target }: { target: string }) {
           >
             {copy}
           </button>
-          <Delete target={target} />
+          <Delete target={target} name={saved?.filename} />
         </div>
       </div>
       {meta && (

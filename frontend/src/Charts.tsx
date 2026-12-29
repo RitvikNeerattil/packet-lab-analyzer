@@ -61,7 +61,8 @@ export function Table({
                       by(i)
                     }}
                   >
-                    {c} {index === i ? (dir === 1 ? '↑' : '↓') : '↕'}
+                    {c}{' '}
+                    <span aria-hidden="true">{index === i ? (dir === 1 ? '↑' : '↓') : '↕'}</span>
                   </button>
                 ) : (
                   c
@@ -112,17 +113,20 @@ function Chart({
 }
 export function Timeline({
   data,
+  findings,
   range,
   select,
 }: {
   data: Report
+  findings: Report['findings']
   range?: Range
   select: (r?: Range) => void
 }) {
   const b = data.timeline_buckets
   const [metric, set] = useState<'packets' | 'bytes'>('packets')
   const [active, move] = useState(0),
-    [visible, show] = useState(false)
+    [pointed, show] = useState(false),
+    [used, reveal] = useState(false)
   const [anchor, drag] = useState<number>()
   if (!b.length)
     return (
@@ -134,13 +138,13 @@ export function Timeline({
   const max = axis.at(-1)!
   const start = b[0].start_ts
   const label = (i: number) => fmt(b[i].start_ts - start) + '–' + fmt(b[i].end_ts - start) + ' s'
-  const highest = b.map((bucket) =>
-    levels.find((l) =>
-      data.findings.some(
-        (f) => f.severity === l && f.first_ts >= bucket.start_ts && f.first_ts < bucket.end_ts,
-      ),
-    ),
+  const starts = b.map((bucket) =>
+    findings.filter((f) => f.first_ts >= bucket.start_ts && f.first_ts < bucket.end_ts),
   )
+  const highest = starts.map((list) => levels.find((l) => list.some((f) => f.severity === l)))
+  const selected = range && bounds(b, range)
+  const inRange = (i: number) =>
+    !!selected && b[i].end_ts > selected[0] && b[i].start_ts < selected[1]
   const info = (i: number) =>
     label(i) +
     ' · ' +
@@ -148,9 +152,13 @@ export function Timeline({
     ' ' +
     metric +
     ' · ' +
-    (b[i].anomaly_events === 1 ? '1 finding starts' : b[i].anomaly_events + ' findings start') +
+    (starts[i].length === 1 ? '1 finding starts' : starts[i].length + ' findings start') +
     (highest[i] ? ', highest severity ' + highest[i] : '')
-  const selected = range && bounds(b, range)
+  const point = (i: number) => {
+    move(i)
+    show(true)
+    reveal(true)
+  }
   return (
     <Chart
       title="Traffic timeline"
@@ -171,7 +179,7 @@ export function Timeline({
             label(i),
             x.packets,
             x.bytes,
-            x.anomaly_events,
+            starts[i].length,
             highest[i] || '—',
           ])}
         />
@@ -195,9 +203,9 @@ export function Timeline({
           aria-valuemin={1}
           aria-valuemax={b.length}
           aria-valuenow={active + 1}
-          aria-valuetext={info(active)}
+          aria-valuetext={info(active) + (inRange(active) ? ', selected' : '')}
           className="bars"
-          onFocus={() => show(true)}
+          onFocus={() => point(active)}
           onBlur={() => show(false)}
           onPointerLeave={() => {
             if (anchor === undefined) show(false)
@@ -216,27 +224,22 @@ export function Timeline({
                     ? b.length - 1
                     : Math.min(b.length - 1, Math.max(0, active + delta))
               if (e.shiftKey) select([range?.[0] ?? active, i])
-              move(i)
-              show(true)
+              point(i)
             } else if (e.key === 'Enter') select([e.shiftKey && range ? range[0] : active, active])
-            else if (e.key === 'Escape') {
-              select()
-              show(false)
-            } else return
+            else if (e.key === 'Escape') select()
+            else return
             e.preventDefault()
           }}
           onPointerDown={(e) => {
             if (e.button !== 0) return
             const i = position(e.currentTarget, e.clientX, b.length)
             e.currentTarget.setPointerCapture(e.pointerId)
-            move(i)
-            show(true)
+            point(i)
             drag(e.shiftKey && range ? range[0] : i)
           }}
           onPointerMove={(e) => {
             const i = position(e.currentTarget, e.clientX, b.length)
-            move(i)
-            show(true)
+            point(i)
             if (anchor !== undefined) select([anchor, i])
           }}
           onPointerCancel={() => drag(undefined)}
@@ -251,10 +254,8 @@ export function Timeline({
               key={i}
               className={
                 'bucket ' +
-                (selected && x.end_ts > selected[0] && x.start_ts < selected[1]
-                  ? 'selected '
-                  : '') +
-                (visible && active === i ? 'active' : '')
+                (inRange(i) ? 'selected ' : '') +
+                (pointed && active === i ? 'active' : '')
               }
             >
               <i style={{ height: (x[metric] / max) * 100 + '%' }} />
@@ -262,11 +263,8 @@ export function Timeline({
             </div>
           ))}
         </div>
-        {visible && (
-          <div role="tooltip" className="tip">
-            {info(active)}
-          </div>
-        )}
+        {/* Stays after the pointer leaves, and covers nothing. */}
+        {used && <div className="readout">{info(active)}</div>}
       </div>
       <div className="axis">
         <span>0 s</span>
@@ -300,8 +298,8 @@ export function Protocols({ data }: { data: Report }) {
       }
     >
       <p className="muted">
-        A packet can appear in multiple layers. Compare percentages within each layer. Port-based L7
-        names are estimates.
+        Packets and their share of the capture. A packet can appear in multiple layers, so compare
+        within one layer. Port-based L7 names are estimates.
       </p>
       <div className="layers">
         {['L2', 'L3', 'L4', 'L7'].map((layer) => (
@@ -310,30 +308,13 @@ export function Protocols({ data }: { data: Report }) {
             {p
               .filter((x) => x.layer === layer)
               .map((x) => (
-                <div
-                  key={x.name}
-                  className="protocol"
-                  tabIndex={0}
-                  role="group"
-                  aria-label={
-                    x.name +
-                    ' ' +
-                    fmt(x.percent_packets) +
-                    '%, ' +
-                    x.packets +
-                    ' packets, ' +
-                    x.bytes +
-                    ' bytes'
-                  }
-                >
+                <div key={x.name} className="protocol">
                   <span>{x.name}</span>
                   <div>
                     <i style={{ width: x.percent_packets + '%' }} />
                   </div>
-                  {fmt(x.percent_packets)}%
-                  <span role="tooltip" className="tip">
-                    {fmt(x.packets)} packets · {fmt(x.bytes)} bytes
-                  </span>
+                  <span className="muted">{fmt(x.packets)}</span>
+                  <span>{fmt(x.percent_packets)}%</span>
                 </div>
               ))}
             {!p.some((x) => x.layer === layer) && <span className="muted">No traffic</span>}

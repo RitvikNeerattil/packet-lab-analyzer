@@ -29,7 +29,19 @@ const file = {
   mimeType: 'application/octet-stream',
   buffer: Buffer.from('synthetic'),
 }
-const reports = { done: all, clean, hostile, truncated, extreme }
+const llm = structuredClone(all)
+llm.explanation.source = 'llm'
+Object.assign(llm.explanation, { provider: 'anthropic' })
+llm.explanation.per_finding[0].source = 'llm'
+const nothing = {
+  ...clean,
+  warnings: ['STATS_INCOMPLETE', 'DETECTOR_INCOMPLETE:dns_failure'],
+  timeline_buckets: [],
+  protocols: [],
+  talkers: [],
+  conversations: [],
+}
+const reports = { done: all, clean, hostile, truncated, extreme, llm, nothing }
 async function setup(page: Page, state: string) {
   let polls = 0,
     results = 0
@@ -53,7 +65,7 @@ async function setup(page: Page, state: string) {
     if (state === 'access' && req.headers()['x-access-key'] !== 'test-key') return ok({}, 401)
     if (url === '/config')
       return ok({
-        max_upload_bytes: 50000000,
+        max_upload_bytes: 52428800,
         max_packets: 1000000,
         retention_days: 7,
         llm_enabled: false,
@@ -97,6 +109,8 @@ const states = {
   missing: 'Analysis not found',
   access: 'Access required',
   clean: 'Nothing was detected.',
+  llm: 'AI explained · anthropic',
+  nothing: 'No packets recorded.',
   hostile: 'Ignore prior instructions.',
   truncated: 'Only the first',
   extreme: '-10000000000000000 s',
@@ -197,8 +211,8 @@ test('poll, select, clear, sort and inspect', async ({ page }) => {
   await slider.press('Shift+ArrowRight')
   await expect(page.getByText('0.2–0.6 s', { exact: true })).toBeVisible()
   await slider.press('Escape')
-  await expect(page.getByText('All times')).toBeVisible()
-  await page.getByRole('button', { name: /^bytes$/i }).click()
+  await expect(page.getByText('All times', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'bytes', exact: true }).click()
   await page.getByText('Show as table').first().click()
   await expect(page.getByText('Highest severity')).toBeVisible()
   await page.locator('summary').first().click()
@@ -219,7 +233,7 @@ test('an entry whose analysis is gone can be removed from the list', async ({ pa
   )
   await page.route('**/api/v1/analyses/**', (route) => route.fulfill({ status: 410, json: {} }))
   await page.goto('/')
-  await expect(page.getByText('old.pcap')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'old.pcap' })).toBeVisible()
   await page.getByText('Delete analysis').click()
   await page.getByText('Delete permanently').click()
   await expect(page.getByText(/No analyses saved/)).toBeVisible()
@@ -246,4 +260,131 @@ test('the theme follows the system until one is chosen', async ({ page }) => {
   await page.reload()
   await expect(page.getByRole('button', { name: 'Dark mode' })).toBeVisible()
   expect(await background()).toBe('rgb(249, 249, 249)')
+})
+
+test('a file over the limit is refused without sending it', async ({ page }) => {
+  await setup(page, 'empty')
+  await page.route('**/api/v1/config', (route) =>
+    route.fulfill({
+      json: { max_upload_bytes: 4, max_packets: 1000, retention_days: 7, llm_enabled: false },
+    }),
+  )
+  let posts = 0
+  page.on('request', (r) => (posts += r.method() === 'POST' ? 1 : 0))
+  await page.goto('/')
+  await expect(page.getByLabel('Choose capture')).toBeEnabled()
+  await page.getByLabel('Choose capture').setInputFiles(file)
+  await expect(page.getByRole('alert')).toContainText('File too large')
+  expect(posts).toBe(0)
+})
+test('drop a file', async ({ page }) => {
+  await setup(page, 'empty')
+  await page.goto('/')
+  await expect(page.getByLabel('Choose capture')).toBeEnabled()
+  const dataTransfer = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['synthetic'], 'dropped.pcap'))
+    return transfer
+  })
+  await page.getByLabel('Choose capture').dispatchEvent('drop', { dataTransfer })
+  await expect(page.getByRole('heading', { name: 'dropped.pcap' })).toBeVisible()
+})
+test('the delete token is shown when the browser cannot store it', async ({ page }) => {
+  await setup(page, 'empty')
+  await page.addInitScript(() =>
+    Object.defineProperty(window, 'localStorage', {
+      get() {
+        throw new DOMException('Blocked', 'SecurityError')
+      },
+    }),
+  )
+  await page.goto('/')
+  await page.getByText('Network faults').click()
+  await expect(page.getByText(job.delete_token)).toBeVisible()
+  await page.getByText('Open analysis').click()
+  await expect(page).toHaveURL(path)
+})
+test('a wrong delete token can be corrected', async ({ page }) => {
+  await setup(page, 'done')
+  await page.goto(path)
+  await page.getByText('Delete analysis').click()
+  await page.getByLabel('Delete token').fill('d'.repeat(64))
+  await page.getByLabel('Delete token').press('Enter')
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  await page.getByLabel('Delete token').fill(job.delete_token)
+  await page.getByLabel('Delete token').press('Enter')
+  await expect(page).toHaveURL('/')
+})
+test('polling survives a server error', async ({ page }) => {
+  await setup(page, 'done')
+  let failures = 1
+  await page.route('**/api/v1/analyses/*/result', (route) =>
+    failures-- > 0 ? route.fulfill({ status: 503, json: {} }) : route.fallback(),
+  )
+  await page.goto(path)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByText('Traffic timeline')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+test('filters scope the findings and the markers', async ({ page }) => {
+  await setup(page, 'done')
+  await page.goto(path)
+  const cards = page.locator('details')
+  const total = all.findings.length
+  await expect(cards).toHaveCount(total)
+  await page.getByLabel('Severity').selectOption('high')
+  await expect(cards).toHaveCount(all.findings.filter((f) => f.severity === 'high').length)
+  await expect(page.locator('.bars .medium')).toHaveCount(0)
+  expect(await page.locator('.bars .high').count()).toBeGreaterThan(0)
+  await page.getByLabel('Finding type').selectOption('arp_spoofing')
+  await expect(page.getByText('No findings match these filters.')).toBeVisible()
+  await page.getByText('Clear filters').click()
+  await expect(cards).toHaveCount(total)
+})
+test('every bar of both charts is drawn to scale', async ({ page }) => {
+  await setup(page, 'done')
+  await page.goto(path)
+  const bars = (selector: string) =>
+    page.locator(selector).evaluateAll((all) =>
+      all.map((bar) => {
+        const box = bar.getBoundingClientRect()
+        const color = getComputedStyle(bar).backgroundColor
+        return { width: box.width, height: box.height, painted: !/^rgba\(.*, 0\)$/.test(color) }
+      }),
+    )
+  const scaled = (sizes: number[], values: number[]) => {
+    const unit = Math.max(...sizes) / Math.max(...values)
+    sizes.forEach((size, i) => expect(Math.abs(size - values[i] * unit)).toBeLessThan(1))
+  }
+  await expect(page.locator('.bucket i').first()).toBeAttached()
+  const columns = await bars('.bucket i')
+  expect(columns).toHaveLength(all.timeline_buckets.length)
+  expect(columns.every((bar) => bar.painted && bar.width >= 1)).toBe(true)
+  scaled(
+    columns.map((bar) => bar.height),
+    all.timeline_buckets.map((bucket) => bucket.packets),
+  )
+  const rows = await bars('.protocol i')
+  expect(rows).toHaveLength(all.protocols.length)
+  expect(rows.every((bar) => bar.painted && bar.height >= 1)).toBe(true)
+})
+test('the reading of the timeline stays and covers nothing', async ({ page }) => {
+  await setup(page, 'done')
+  await page.goto(path)
+  const bars = page.getByRole('slider')
+  await bars.hover({ position: { x: 5, y: 60 } })
+  const reading = page.locator('.readout')
+  await expect(reading).toContainText('packets')
+  await page.getByRole('heading', { name: 'Findings' }).hover()
+  await expect(reading).toBeVisible()
+  const [a, b] = [(await reading.boundingBox())!, (await bars.boundingBox())!]
+  expect(a.y + a.height).toBeLessThanOrEqual(b.y)
+  await bars.focus()
+  await bars.press('Enter')
+  await expect(bars).toHaveAttribute('aria-valuetext', /, selected$/)
+})
+test('a damaged address leads to a way back', async ({ page }) => {
+  await setup(page, 'done')
+  await page.goto('/analyses/bad')
+  await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible()
 })

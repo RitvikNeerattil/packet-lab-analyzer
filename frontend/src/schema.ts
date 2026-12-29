@@ -29,7 +29,8 @@ function number(v: unknown) {
 }
 function count(v: unknown) {
   const n = number(v)
-  check(n >= 0 && Number.isSafeInteger(n))
+  // The backend allows 2^53 itself, one more than a safe integer.
+  check(n >= 0 && n <= 2 ** 53 && Number.isInteger(n))
   return n
 }
 function bool(v: unknown) {
