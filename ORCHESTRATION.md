@@ -39,6 +39,7 @@ and a placeholder README), which had to exist before a pull request could.
 | 19 | 2026-12-29 | Re-review of PR 3 | GPT | Prove the hole is closed and the type test would catch it coming back | Approved after restoring the old type and seeing the test fail. Merged by Claude. |
 | 20 | 2026-12-29 | Capture generator framework | Claude | Seeded capture builder, scenario registry, scorer, address audit | Written from the spec only. Scenarios follow Gemini's test plan. |
 | 21 | 2026-12-29 | Parser job sandbox (PR 4, draft) | Claude | Restrict a parser job to a short system call allowlist plus rlimits before it reads a capture | 40 probes passed on the CI Linux kernel. Claude then added control tests showing the same actions succeed without the sandbox. Sent to GPT for security review. |
+| 22 | 2026-12-29 | Detectors for all 11 finding types (PR 5) | GPT | Implement SPEC section 6 and the overflow rules without seeing the capture generator or test plan | Delivered with 91 new tests, CI green. Review assigned to a separate Claude context that reports only its verdict to the orchestrating Claude, so the generator author stays blind to the detector code. |
 
 ## Disagreements
 
