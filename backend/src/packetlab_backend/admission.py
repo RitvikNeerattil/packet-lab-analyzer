@@ -1,4 +1,4 @@
-from ipaddress import ip_address
+from ipaddress import IPv6Address, IPv6Network, ip_address
 
 from fastapi import HTTPException, Request
 from redis import Redis
@@ -19,15 +19,22 @@ return -1
 
 def client_ip(request: Request, settings: Settings) -> str:
     peer = request.client.host if request.client else "unknown"
-    if settings.trusted_proxy:
+    try:
+        address = ip_address(peer)
+    except ValueError:
+        return peer
+    if settings.trusted_proxy and address in settings.trusted_proxy:
         try:
-            if ip_address(peer) in settings.trusted_proxy:
-                forwarded = request.headers.getlist("x-forwarded-for")
-                if forwarded:
-                    return str(ip_address(forwarded[-1].rsplit(",", 1)[-1].strip()))
+            forwarded = request.headers.getlist("x-forwarded-for")
+            if forwarded:
+                address = ip_address(forwarded[-1].rsplit(",", 1)[-1].strip())
         except ValueError:
             pass
-    return peer
+    if isinstance(address, IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return str(IPv6Network((address, 64), strict=False))
+    return str(address)
 
 
 class Admission:

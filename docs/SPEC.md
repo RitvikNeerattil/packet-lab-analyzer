@@ -711,7 +711,7 @@ stateDiagram-v2
   "error": null
 }
 ```
-- When `status == "failed"`, `error` contains `{ "code": "PARSE_TIMEOUT", "message": "Capture parsing exceeded the 120s wall-clock limit." }`.
+- When `status == "failed"`, `error` contains `{ "code": "PARSE_TIMEOUT", "message": "Capture parsing exceeded the wall-clock limit." }`.
 
 #### `GET /api/v1/analyses/{id}/result`
 - Returns `200 OK` only when `status == "done"`; returns `409 Conflict` (`ANALYSIS_NOT_READY`) while processing; `422` (`ANALYSIS_FAILED`) if it failed; `410 Gone` if expired; `404 Not Found` if unknown.
@@ -882,6 +882,8 @@ All error responses use `{ "error": { "code": "<CODE>", "message": "<human-reada
 | `401` | `UNAUTHORIZED` | Missing or invalid `X-Access-Key` when deployment access key is enabled. |
 | `403` | `INVALID_DELETE_TOKEN` | Missing or incorrect `X-Delete-Token`. |
 | `404` | `NOT_FOUND` | Unknown analysis ID or unknown demo name. |
+| `405` | `METHOD_NOT_ALLOWED` | Unsupported HTTP method for this endpoint. |
+| `408` | `UPLOAD_TIMEOUT` | Upload exceeded `UPLOAD_TIMEOUT_SECONDS` (default 300 seconds) across the entire body. |
 | `409` | `ANALYSIS_NOT_READY` | Result requested while job is `queued`, `parsing`, `detecting`, or `explaining`. |
 | `410` | `ANALYSIS_EXPIRED` | Analysis exceeded `RETENTION_DAYS` and is no longer available. |
 | `413` | `FILE_TOO_LARGE` | Uploaded file exceeds `MAX_UPLOAD_BYTES` (default `50 MB`). |

@@ -53,6 +53,7 @@ async def write_upload(out: IO[bytes], chunks: AsyncIterator[bytes | bytearray],
         if size > limit:
             raise HTTPException(413)
         magic.extend(data[: 4 - len(magic)])
+        # Local volume writes are synchronous and bounded to 64 KiB per chunk.
         out.write(data)
     if bytes(magic) not in MAGIC:
         raise HTTPException(415)
