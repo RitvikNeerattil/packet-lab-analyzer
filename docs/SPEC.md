@@ -515,7 +515,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 
 #### 10. `snmp_trap`
 - **Meaning**: Unencrypted SNMPv1 or SNMPv2c Trap / Inform traffic was observed on UDP port 162, indicating device fault/security notifications and optionally the use of well-known default community strings.
-- **Key**: `"<agent_source_ip>|<trap_name_or_oid>"` (e.g. `"192.0.2.50|linkDown"` or `"192.0.2.50|1.3.6.1.4.1.9999.1.0.1"`).
+- **Key**: `"<agent_source_ip>|<trap_name_or_oid>"` (e.g. `"192.0.2.50|linkDown"` or `"192.0.2.50|1.3.6.1.4.1.32473.1.0.1"`).
 - **Exact Trigger Rule**:
   - Inspect UDP packets with `dport == 162` only. Acknowledgements sent *from* port 162 carry a `Response-PDU` and are ignored.
   - Decode SNMP via Scapy ASN.1/BER:
@@ -958,6 +958,7 @@ All test captures, bundled demo captures, documentation examples, and screenshot
 - **MAC Addresses**: Exclusively RFC 7042 documentation unicast range:
   - `00:00:5E:00:53:00` through `00:00:5E:00:53:FF` (formatted lowercase `00:00:5e:00:53:xx`)
   - (Plus standard broadcast `ff:ff:ff:ff:ff:ff` and `00:00:00:00:00:00` where protocol-mandated by Ethernet/ARP.)
+- **SNMP enterprise OIDs**: Exclusively `1.3.6.1.4.1.32473`, reserved for documentation by RFC 5612.
 - **DNS Names**: Exclusively RFC 2606 / RFC 6761 reserved test names:
   - `*.example`, `*.test`, `example.com`, `example.net`, `example.org` (and `*.local` solely in mDNS/LLMNR negative-test fixtures).
 

@@ -101,6 +101,9 @@ def test_audit_flags_anything_outside_documentation_ranges() -> None:
 
     outside_ip = ".".join(["10", "0", "0", "1"])
     bad = Host(outside_ip, "02:00:00:00:00:01")
+    assert violations([bytes.fromhex("020000000001") + bytes(4)]) == [
+        "frame 0: MAC 02:00:00:00:00:01"
+    ]
     bad_query = DNS(rd=1, qd=DNSQR(qname="host.invalid"))
     cap.add(1, udp(cap, bad, good, 50000, 53, bad_query))
     problems = " ".join(violations(f.data for f in cap.frames))

@@ -16,7 +16,7 @@ ALLOWED_NETWORKS = [
     ipaddress.ip_network(net)
     for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24", "2001:db8::/32")
 ]
-ALLOWED_ADDRESSES = {"0.0.0.0", "224.0.0.251", "224.0.0.252", "ff02::fb", "ff02::1:3"}  # noqa: S104
+ALLOWED_ADDRESSES = {"0.0.0.0", "::", "224.0.0.251", "224.0.0.252", "ff02::fb", "ff02::1:3"}  # noqa: S104
 ALLOWED_MACS = {
     "ff:ff:ff:ff:ff:ff",
     "00:00:00:00:00:00",
@@ -60,6 +60,11 @@ def violations(frames: Iterable[bytes]) -> list[str]:
     """Describe every address or name that is not reserved for documentation."""
     found: list[str] = []
     for index, data in enumerate(frames):
+        if len(data) < 14:
+            # Too short for scapy. Only a complete address can identify anything.
+            whole = [data[i : i + 6].hex(":") for i in (0, 6) if len(data) >= i + 6]
+            found += [f"frame {index}: MAC {m}" for m in whole if not _mac_ok(m)]
+            continue
         packet = Ether(data)
         macs = [packet.src, packet.dst]
         ips: list[str] = []

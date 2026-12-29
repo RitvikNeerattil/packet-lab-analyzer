@@ -662,11 +662,11 @@ High Precision, Recall, and F1 on the `held-out` suite measure **conformance bet
 #### `SNMP-POS-02`
 - **Purpose**: Trigger `snmp_trap` via SNMPv1 enterprise-specific trap (`generic-trap=6`) and SNMPv2c `SNMPv2-Trap` over IPv6 + VLAN (`authenticationFailure` and custom OID).
 - **Sequence & Timing**:
-  - `1` IPv4 UDP/162 SNMPv1 `Trap-PDU` (`ip.src = agent1`, `generic-trap=6`, `enterprise=1.3.6.1.4.1.55555`, `specific=7`).
-  - `1` VLAN-tagged IPv6 UDP/162 SNMPv2c `SNMPv2-Trap` (`ipv6.src = agent6`, `snmpTrapOID.0 = 1.3.6.1.4.1.55555.1.0.2`, `community="private"`).
+  - `1` IPv4 UDP/162 SNMPv1 `Trap-PDU` (`ip.src = agent1`, `generic-trap=6`, `enterprise=1.3.6.1.4.1.32473`, `specific=7`).
+  - `1` VLAN-tagged IPv6 UDP/162 SNMPv2c `SNMPv2-Trap` (`ipv6.src = agent6`, `snmpTrapOID.0 = 1.3.6.1.4.1.32473.1.0.2`, `community="private"`).
   - `1` VLAN-tagged IPv6 UDP/162 SNMPv2c `SNMPv2-Trap` (`ipv6.src = agent6`, `snmpTrapOID.0 = 1.3.6.1.6.3.1.1.5.5` -> `authenticationFailure`).
 - **Seed Randomizes**: `agent1`, `agent6` in `2001:db8:2::/48`, `mgr4`, `mgr6`, `vid`, `specific` in `1..99`.
-- **Expected Findings**: `[("snmp_trap", f"{agent1}|1.3.6.1.4.1.55555.0.{specific}"), ("snmp_trap", f"{agent6}|1.3.6.1.4.1.55555.1.0.2"), ("snmp_trap", f"{agent6}|authenticationFailure")]`. (Bare IPv6, no brackets.)
+- **Expected Findings**: `[("snmp_trap", f"{agent1}|1.3.6.1.4.1.32473.0.{specific}"), ("snmp_trap", f"{agent6}|1.3.6.1.4.1.32473.1.0.2"), ("snmp_trap", f"{agent6}|authenticationFailure")]`. (Bare IPv6, no brackets.)
 
 #### `SNMP-POS-03`
 - **Purpose**: Trigger `snmp_trap` via SNMPv2c `InformRequest` (including missing `snmpTrapOID.0` -> `"unknown"`, and ignoring `Response-PDU` ack from `sport=162`).
