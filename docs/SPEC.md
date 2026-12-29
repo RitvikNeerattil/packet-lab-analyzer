@@ -649,7 +649,7 @@ The LLM receives at most the 25 highest-ranked findings. All other findings alwa
 
 Prompts are built only from fixed enumerations, bounded numbers and typed pseudonyms (`HOST_n`, `MAC_n`, `NAME_n`, and `OID_n` for vendor trap OIDs). Raw keys, titles and evidence maps are left out, and findings are referred to by ordinal. A reply that contains an unknown token is rejected. Caching happens **before** names are restored, so one analysis can never leak into another.
 
-The stored result is capped at 2,000,000 bytes after restoration. If it is larger, LLM text is replaced by rule-based text, then the lowest-ranked findings are dropped and disclosed.
+The result is capped at 2,000,000 bytes after restoration, measured as the UTF-8 body of the API response. If it is larger, LLM text is replaced by rule-based text, then the lowest-ranked findings are dropped and disclosed. Totals keep counting the dropped findings; `anomaly_events` (7.4) does not.
 
 ### 7.4 Timeline Buckets
 Buckets start at the first effective timestamp with a width of 100 ms and are half-open. When a packet falls past bucket 119, adjacent pairs are merged and the width doubles, repeatedly if needed. `anomaly_events` counts each returned finding once, in the bucket holding its `first_ts`. Whether the packet limit truncated the capture (`packets_truncated`) is learned by probing for one more record after the packet limit, without analysing it.
