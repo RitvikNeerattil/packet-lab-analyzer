@@ -8,6 +8,7 @@ from itertools import islice
 from packetlab_engine.model import EvidenceValue, Finding, FindingType, Limits, Severity
 
 SECOND = 1_000_000_000
+RANK = {level: i for i, level in enumerate(Severity)}
 
 
 def seconds(ns: int) -> float:
@@ -98,15 +99,24 @@ class Family:
             items.append(item)
 
     def collect(self, rows: Iterable[Finding]) -> list[Finding]:
-        counts: Counter[FindingType] = Counter()
-        result = []
+        """Keep the most severe findings of each type, holding at most twice the limit."""
+        limit = self.limits.max_findings_per_detector
+        kept: dict[FindingType, list[Finding]] = {}
+
+        def trim(found: list[Finding]) -> None:
+            if len(found) > limit:
+                self.lost(found[0].type)
+                found.sort(key=lambda f: (RANK[f.severity], f.key))
+                del found[limit:]
+
         for row in rows:
-            if counts[row.type] >= self.limits.max_findings_per_detector:
-                self.lost(row.type)
-            else:
-                result.append(row)
-                counts[row.type] += 1
-        return result
+            found = kept.setdefault(row.type, [])
+            found.append(row)
+            if len(found) >= 2 * limit:
+                trim(found)
+        for found in kept.values():
+            trim(found)
+        return [row for found in kept.values() for row in found]
 
 
 @dataclass(slots=True)

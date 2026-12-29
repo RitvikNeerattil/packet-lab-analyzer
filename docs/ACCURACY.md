@@ -7,7 +7,7 @@ every CI run and fails if the engine scores anything else.
 | | |
 |---|---|
 | Finding types | 11 |
-| Scenarios | 122 (3 of them combine several faults) |
+| Scenarios | 122 (3 of them mix unrelated faults) |
 | Held-out captures | 610 (5 random instances per scenario, about 40 packets each) |
 | Captures that must produce no finding | 335 |
 | Expected findings | 395 |

@@ -36,6 +36,7 @@ select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "RUF", "PTH", "C4", "PERF"]
 
 [tool.mypy]
 python_version = "3.14"
+platform = "linux"
 strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "backend/stubs"
@@ -50,6 +51,7 @@ follow_imports = "skip"
 addopts = "-ra --strict-markers --strict-config"
 timeout = 120
 markers = [
+    "slow: takes more than ten seconds; has its own CI job",
     "integration: needs Postgres and Redis (run in CI)",
     "linux: needs Linux process features such as rlimits and unix sockets",
 ]

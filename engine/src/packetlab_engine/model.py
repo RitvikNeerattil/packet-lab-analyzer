@@ -57,11 +57,11 @@ class Limits:
     max_seq_intervals_total: int = 500_000
     max_conversations: int = 100_000
     max_hosts: int = 50_000
-    max_tracked_keys: int = 50_000
+    max_tracked_keys: int = 25_000
     max_arp_requests: int = 50_000
     max_set_members: int = 200_000
     max_window_events: int = 200_000
-    max_findings_per_detector: int = 10_000
+    max_findings_per_detector: int = 2_000
     max_name_bytes: int = 255
     max_oid_arcs: int = 64
 
