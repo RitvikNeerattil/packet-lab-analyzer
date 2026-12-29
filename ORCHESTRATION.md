@@ -1,0 +1,44 @@
+# Orchestration log
+
+This project is built by three models with separate roles, coordinated from T3 Code.
+This file records what actually happened, in order. Entries are written when the
+work happens. Failures and disagreements stay in.
+
+| Role | Model |
+|---|---|
+| Architecture, hard debugging, security review, final code review, orchestration | Claude (`claude-opus-5-6`) |
+| Spec, large-context reads, test plans, docs, UI critique | Gemini (`gemini-4-hydrogen`, via Antigravity) |
+| Implementation of scoped tickets, tests, refactors | GPT (`gpt-6.3-astra`, via Codex) |
+
+Rules: no model reviews its own work, and every merge needs a review from a
+different model. The one exception is the bootstrap commit on `main` (ignore rules
+and a placeholder README), which had to exist before a pull request could.
+
+## Log
+
+| # | Date | Task | Author | Asked to | Outcome |
+|---|---|---|---|---|---|
+| 1 | 2026-12-29 | Repository bootstrap | Claude | Create the private repo, ignore rules, noreply commit identity | Done. Committed directly to `main` without review (see exception above). |
+| 2 | 2026-12-29 | Architecture and milestone plan | Claude | Define service boundaries, sandbox design, trust model, delivery order | Drafted, review pending. |
+| 3 | 2026-12-29 | Product spec (`docs/SPEC.md`) | Gemini | Write the spec from a brief with fixed architecture decisions and a precise detection contract | Delivered: 11 finding types with exact rules, API, UI and evaluation method. |
+| 4 | 2026-12-29 | Workspace scaffold, CI, AGENTS.md (PR 1) | Claude | Set up the uv workspace, strict checks, history secret scan, agent rules | Opened. First review requested changes. |
+| 5 | 2026-12-29 | Review of PR 1 | GPT | Look for CI that checks nothing, supply-chain gaps, contradictory rules | Changes requested, 4 findings: dangling console script (high), gitleaks checksum not independently pinned, docs referenced before they exist, coverage could miss unimported modules. |
+| 6 | 2026-12-29 | Fixes for PR 1 | Claude | Address the review | Fixed three in code. The missing docs arrive with the M0 docs pull request. Sent back to GPT for re-review. |
+| 7 | 2026-12-29 | Re-review of PR 1 | GPT | Confirm each fix and CI on the new head | Approved. Merged by Claude. |
+| 8 | 2026-12-29 | Architecture review of the spec | Claude | Read the draft against ARCHITECTURE.md and look for rules two engineers could read differently | Seven amendments, listed with reasons in SPEC.md section 13. |
+| 9 | 2026-12-29 | Review of PR 2, spec and architecture | GPT | Find rules two engineers could implement differently, contradictions, and weak points in the sandbox | Changes requested: 12 blocking, 3 non-blocking. Included a real isolation gap: a compromised parser job could read other queued uploads. |
+| 10 | 2026-12-29 | Revision after the review | Claude | Fold the findings into SPEC, ARCHITECTURE and AGENTS.md | 12 points accepted as proposed or nearly so, 3 resolved differently (below). The first push was incomplete: an edit script failed partway and the commit still went out with only SPEC.md changed. A re-review had already started on it and was cancelled. Corrected in the next commit. |
+| 11 | 2026-12-29 | Re-review of PR 2 | GPT | Judge the revision, including the three points resolved differently | Changes requested, 2 blocking. A forked job would inherit the server's memory with the previous result in it, and two more full-table cases could invent findings. The DELETE decision was accepted. |
+| 12 | 2026-12-29 | Second revision | Claude | Close both gaps | Accepted in full: clean `exec` per job, seccomp filter, verified cleanup, per-connection TCP state, tighter DNS rule, aggregate limits. Sent back to GPT. |
+| 13 | 2026-12-29 | Third review of PR 2 | GPT | Check the two remaining blockers | Isolation resolved. One DNS overflow case still open. Also reported that the CI secret scan was failing, which Claude had not noticed on this pull request. |
+| 14 | 2026-12-29 | Third revision | Claude | Fix the DNS case and the scan | DNS detector now stops at the first lost query. The scan hit was an invented sample token in the spec: replaced with a placeholder, and that single historical match is listed in `.gitleaksignore`. |
+
+## Disagreements
+
+| Date | Between | About | Resolution |
+|---|---|---|---|
+| 2026-12-29 | Gemini (spec), Claude (architecture) | The draft had the API check the parser socket and return filenames, and kept the raw capture until the job finished, including the LLM step. Claude's architecture gives the API no path to the parser, stores no filenames, and deletes the capture when parsing ends. | Architecture kept. Spec amended. |
+| 2026-12-29 | Gemini (spec), Claude (architecture) | The draft cleared a DNS timeout only when a retry reused the same transaction id. Claude argued that resolvers usually retry with a new id, so lookups that succeeded would be reported as failures. | Rule changed: any answered retry within 10 seconds clears it. |
+| 2026-12-29 | GPT (review), Claude (architecture) | How to stop one parser job reading another's capture. GPT proposed per-job namespaces and cgroups. Claude objected that creating them needs privileges the container should not have. | GPT's finding accepted, different fix: the parser loses its upload mount and receives one file descriptor. GPT then showed this was still incomplete (memory inherited across `fork`, reachable socket path), and Claude added a clean `exec` and a seccomp filter per job. |
+| 2026-12-29 | GPT (review), Claude (architecture) | What to do when a detector's table fills. GPT: discard all its output. Claude: counted events did happen. | Only findings that lost state could have invented are discarded. GPT then found two more such cases, which were added. |
+| 2026-12-29 | GPT (review), Claude (architecture) | Whether DELETE should wait for a running parse. | It returns at once. The row and file are gone, and the late result is discarded. |
