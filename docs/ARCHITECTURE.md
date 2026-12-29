@@ -153,7 +153,10 @@ and processes. Throughput scales by running more parser containers, not by shari
 one.
 
 The reply is newline-delimited JSON: progress events followed by one `result` or
-`error`. The worker treats that stream as hostile too. It caps the size, validates
+`error` from the job, then one `end` line from the server that says how the job ended
+(timeout, killed, too much output, or by itself). The job can forge any line except
+the last one, so a result counts only if the final line is `end` without an error
+code. The worker treats that stream as hostile too. It caps the size, validates
 against a strict schema that rejects unknown fields, and maps anything unexpected
 to a generic error code.
 
