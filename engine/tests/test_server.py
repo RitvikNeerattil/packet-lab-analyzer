@@ -36,7 +36,7 @@ type Start = Callable[..., "Server"]
 
 
 class Server:
-    def __init__(self, folder: Path, job: str | None, **env: int) -> None:
+    def __init__(self, folder: Path, job: str | None, patch: str, **env: int) -> None:
         self.folder = folder
         self.socket = folder / "parser.sock"
         code = "import sys\nfrom packetlab_engine import server\n"
@@ -49,7 +49,7 @@ class Server:
                 "server.os.posix_spawn = lambda exe, argv, env, **kw: "
                 f"real(exe, [exe, '-I', {str(script)!r}], env, **kw)\n"
             )
-        code += "server.serve(sys.argv[1], server.Config.from_env())\n"
+        code += patch + "server.serve(sys.argv[1], server.Config.from_env())\n"
         prefix = ["unshare", "--pid", "--fork", "--mount-proc", "--kill-child"]
         ids = [f"--reuid={os.getuid()}", f"--regid={os.getgid()}", "--clear-groups"]
         sudo, env_tool = shutil.which("sudo"), shutil.which("env")
@@ -103,8 +103,8 @@ class Server:
 def start(tmp_path: Path) -> Iterator[Start]:
     running: list[Server] = []
 
-    def run(job: str | None = None, **env: int) -> Server:
-        running.append(Server(tmp_path, job, **env))
+    def run(job: str | None = None, patch: str = "", **env: int) -> Server:
+        running.append(Server(tmp_path, job, patch, **env))
         return running[-1]
 
     yield run
@@ -205,6 +205,46 @@ def test_wall_clock_limit(start: Start) -> None:
     begin = time.monotonic()
     assert server.parse(HEADER) == [end("PARSE_TIMEOUT")]
     assert time.monotonic() - begin < 5
+
+
+def test_cpu_limit(start: Start) -> None:
+    server = start(PARSER_CPU_SECONDS=1)
+    lines = server.parse(capture(400_000))
+    assert lines[-1] == end("PARSE_TIMEOUT")
+    assert all(line["event"] == "progress" for line in lines[:-1])
+
+
+@pytest.mark.parametrize("fault", ["raise RuntimeError", "raise SystemExit(1)"])
+def test_a_job_that_fails_before_it_can_report(start: Start, fault: str) -> None:
+    assert start(fault).parse(HEADER) == [end("INTERNAL_ERROR")]
+
+
+def test_a_real_job_that_cannot_start_is_an_error(start: Start) -> None:
+    # Too little memory to set up the sandbox, let alone to run the engine.
+    assert start(PARSER_MEMORY_BYTES=1000).parse(HEADER) == [end("INTERNAL_ERROR")]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "def refuse(*_): raise PermissionError\nbroken = (server.os, 'kill', refuse)\n",
+        "def refuse(*_): raise OSError\nbroken = (server.Path, 'iterdir', refuse)\n",
+    ],
+)
+def test_the_supervisor_quits_when_it_cannot_clean_up(start: Start, fault: str) -> None:
+    server = start(
+        patch=fault + "launch = server.launch\n"
+        "def then_break(*args):\n"
+        "    started = launch(*args)\n"
+        "    setattr(*broken)\n"
+        "    return started\n"
+        "server.launch = then_break\n"
+    )
+    assert all(line["event"] != "end" for line in server.parse(HEADER))
+    assert server.process.wait(timeout=10) != 0
+    with pytest.raises(ConnectionRefusedError):
+        server.connect()
+    assert "CleanupError" in server.stop()
 
 
 def test_output_limit(start: Start) -> None:

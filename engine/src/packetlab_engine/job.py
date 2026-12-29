@@ -4,6 +4,8 @@
 
 Descriptor 3 is the capture (read-only) and descriptor 4 the output pipe. The output is
 one JSON object per line: any number of `progress`, then one `result` or `error`.
+Exit status 0 means that a result was written and REPORTED that an error line was. Python
+itself exits with 1 when something fails before that, for example the sandbox.
 """
 
 import json
@@ -16,9 +18,7 @@ from .detectors import default_detectors
 from .model import Limits
 from .reader import CaptureError
 from .sandbox import lock_down
-
-CAPTURE_FD = 3
-OUTPUT_FD = 4
+from .server import CAPTURE_FD, OUTPUT_FD, REPORTED
 
 
 def emit(message: dict[str, object]) -> None:
@@ -54,7 +54,7 @@ def main() -> None:
     code = _run(os.fdopen(CAPTURE_FD, "rb", closefd=False), Limits(max_packets=max_packets))
     if code:
         emit({"event": "error", "code": code})
-    os._exit(1 if code else 0)
+    os._exit(REPORTED if code else 0)
 
 
 if __name__ == "__main__":
