@@ -65,27 +65,43 @@ INVENTED = re.compile(
     | (?<![\w.])[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}(?!\.?\w)
     """
 )
-# "example.com" is a name but "resolv.conf" and "tcp.analysis.flags" are not. Only the last label
-# can tell them apart, so this knows the common endings. Replies are shown as plain text, which
-# leaves a missed name harmless to click. ".name" is left out because of the field dns.qry.name.
-DOTTED = re.compile(r"(?i)(?<![\w-])((?:[\w-]+\.)+[a-z]{2,24})(?![\w-])(/?)")
-ENDINGS = frozenset(
-    (
-        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "dev", "app"),
-        *("cloud", "online", "site", "top", "xyz", "test", "example", "invalid", "localhost"),
-        *("local", "lan", "home", "internal", "corp", "arpa"),
-    )
-)
-NOT_COUNTRIES = frozenset(["gz", "id", "js", "ko", "md", "py", "rc", "sh", "so"])
-# First words of display filter fields and kernel settings, as in "ip.src/ip.dst".
+# No name was sent either, so a dotted word is refused unless it is known to be something else.
+# Listing what is allowed keeps every other ending out, including ones that do not exist yet.
+# A last label with a digit or an underscore, as in "net.ipv4.tcp_rmem", cannot end a host name.
+DOTTED = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
+ENDS_A_NAME = re.compile(r"(?:xn--|[^\W\d_]{2,}(?![^\W-]))")
+FILES = frozenset(["cap", "cfg", "conf", "exe", "ini", "log", "pcap", "pcapng", "txt"])
+# Display filter fields that a host name could look like.
 FIELDS = frozenset(
     (
-        *("arp", "dhcp", "dns", "eth", "frame", "icmp", "icmpv6", "ip", "ipv6", "net", "snmp"),
-        *("tcp", "udp", "vlan"),
+        *("arp.duplicate-address-detected", "arp.duplicate-address-frame", "arp.isannouncement"),
+        *("arp.isgratuitous", "arp.isprobe", "arp.opcode"),
+        *("dns.a", "dns.aaaa", "dns.cname", "dns.flags", "dns.flags.aa", "dns.flags.ad"),
+        *("dns.flags.authoritative", "dns.flags.cd", "dns.flags.opcode", "dns.flags.ra"),
+        *("dns.flags.rcode", "dns.flags.rd", "dns.flags.recavail", "dns.flags.recdesired"),
+        *("dns.flags.response", "dns.flags.tc", "dns.flags.truncated", "dns.id"),
+        *("dns.qry.class", "dns.qry.name", "dns.qry.type", "dns.resp.name", "dns.resp.ttl"),
+        *("dns.resp.type", "dns.time"),
+        *("eth.addr", "eth.dst", "eth.dst.ig", "eth.dst.lg", "eth.ig", "eth.lg", "eth.src"),
+        *("eth.src.ig", "eth.src.lg", "eth.type"),
+        *("frame.len", "frame.number", "frame.protocols", "frame.time"),
+        *("icmp.code", "icmp.type", "icmpv6.code", "icmpv6.type"),
+        *("ip.addr", "ip.dst", "ip.flags", "ip.flags.df", "ip.flags.mf", "ip.flags.rb"),
+        *("ip.host", "ip.id", "ip.len", "ip.proto", "ip.src", "ip.ttl", "ip.version"),
+        *("ipv6.addr", "ipv6.dst", "ipv6.hlim", "ipv6.nxt", "ipv6.src"),
+        *("snmp.community", "snmp.version"),
+        *("tcp.ack", "tcp.analysis", "tcp.analysis.flags", "tcp.analysis.retransmission"),
+        *("tcp.connection.fin", "tcp.connection.rst", "tcp.connection.syn", "tcp.dstport"),
+        *("tcp.flags", "tcp.flags.ack", "tcp.flags.fin", "tcp.flags.push", "tcp.flags.reset"),
+        *("tcp.flags.syn", "tcp.len", "tcp.port", "tcp.seq", "tcp.srcport", "tcp.stream"),
+        *("tcp.window",),
+        *("udp.dstport", "udp.length", "udp.port", "udp.srcport", "udp.stream"),
+        *("vlan.etype", "vlan.id", "vlan.priority"),
     )
 )
-# With these in between, two last letters are a field too: "ip.flags.df", "eth.dst.ig".
-SUBFIELDS = frozenset(["dst", "flags", "src"])
+LOCAL_PATH = re.compile(
+    r"(?<![\w/.:-])(?:/(?:etc|opt|proc|run|sys|tmp|usr|var)|\.|~)(?:/[\w.-]*\w)+(?![\w-])/?"
+)
 IDEOGRAPHIC_DOTS = str.maketrans("\u3002\uff61", "..")
 # Control characters (PostgreSQL refuses NUL), invisible marks, some of which reorder the text
 # around them, lone surrogates and unusual line breaks.
@@ -133,14 +149,16 @@ def _invented(text: str) -> bool:
     text = normalize("NFKC", text.translate(IDEOGRAPHIC_DOTS))
     if INVENTED.search(text):
         return True
+    text = LOCAL_PATH.sub(" ", text)
     for match in DOTTED.finditer(text):
-        start, *middle, ending = match[1].lower().split(".")
-        short_field = start in FIELDS and SUBFIELDS.issuperset(middle)
-        country = len(ending) == 2 and ending not in NOT_COUNTRIES and not short_field
-        # "name.word/" starts a link, unless it is part of a path such as /etc/cron.daily/
-        part_of_path = text[: match.start()].endswith("/")
-        link = match[2] and not part_of_path and start not in FIELDS
-        if link or country or ending in ENDINGS:
+        name = match[0].lower()
+        # "ip.src/ip.dst" is a pair of fields, but "ip.id/login" is a link.
+        after = DOTTED.match(text, match.end() + 1)
+        links = text.startswith("/", match.end()) and text[match.end() + 1 :][:1].strip()
+        if name in FIELDS and (not links or (after and after[0].lower() in FIELDS)):
+            continue
+        ending = name.rpartition(".")[2].strip("_-")
+        if ENDS_A_NAME.match(ending) and (links or ending not in FILES):
             return True
     return False
 
