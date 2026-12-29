@@ -82,6 +82,10 @@ and a placeholder README), which had to exist before a pull request could.
 | 62 | 2026-12-29 | Re-checks of PR 14 | Gemini, in place of GPT | Independent review with the earlier findings | CHANGES REQUESTED twice: Claude's last fix let host names such as dns.zz through, then ports after field names and unmerged Unicode marks. Claude replaced the list of refused endings with a list of allowed words, which ended the series. APPROVE at c478ed9, merged. |
 | 63 | 2026-12-29 | Finding titles (PR 17) | Claude, reviewed by Gemini | Titles that name their subject | Found while looking at screenshots of the web interface: three findings were all called 'DNS failure'. APPROVE at 6976159, merged. |
 | 64 | 2026-12-29 | Web interface (PR 18), completion | Claude, reviewed by Gemini | Finish GPT's version | GPT's version never loaded a result, because it asked for the wrong path. Its own browser tests had caught that. Fixed, with five more defects. Review running. |
+| 65 | 2026-12-29 | Review of PR 18, web interface | Gemini | Independent review of GPT's and Claude's code | CHANGES REQUESTED: tooltips vanished when the pointer moved to them (WCAG 1.4.13), and warnings without a suffix broke the page. Fixed by Claude. One of Claude's fixes removed the colour of all timeline bars, and 46 browser tests did not notice. Claude saw it on a screenshot, and a test now measures the bars. |
+| 66 | 2026-12-29 | Docker Compose stack and end-to-end tests (PR 19) | Claude | M6: start from a clean clone, check the isolation from inside | Works in CI. The tests found that the database reordered the evidence of findings, which is fixed. Review pending. |
+| 67 | 2026-12-29 | README, deployment guide, changelog | Gemini | Write the M7 documents | Not done: Gemini reached its usage quota before writing anything. Claude took over. |
+| 68 | 2026-12-29 | README, deployment guide, changelog, resume notes | Claude | Same ticket | Written. The commands of the deployment guide were run on a temporary branch in CI. Review pending. |
 
 ## Disagreements
 
