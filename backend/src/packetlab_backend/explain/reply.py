@@ -3,8 +3,8 @@
 import json
 import re
 from collections.abc import Mapping, Sequence
-from ipaddress import ip_address
 from typing import Annotated, Any
+from unicodedata import category, normalize
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -54,31 +54,32 @@ SCHEMA: dict[str, Any] = {
 }
 
 TOKEN = re.compile(r"(?i)(?<![a-z0-9_])(?:HOST|MAC|NAME|OID)_[0-9]\w*")
-# Addresses and links can only be made up, because none were sent. IPv4, MAC and links here.
+# Addresses and links can only be made up, because none were sent.
 INVENTED = re.compile(
-    r"""(?ix) :// | (?<![\w.])www\.
-    | (?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)
-    | (?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}
+    r"""(?ix)
+      // | (?<!\w)www\.
+    | (?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)                      # IPv4
+    | (?<!\w)[0-9a-f]{1,4}:: | ::[0-9a-f]{1,4}(?!\w)                  # short IPv6
+    | (?<!\w)(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?!\w)                 # full IPv6
+    | (?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}                               # MAC
     | (?<![\w.])[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}(?!\.?\w)
     """
 )
-IPV6 = re.compile(r"(?i)(?<![\w:])(?=[0-9a-f]*:[0-9a-f]*:)[0-9a-f:]+")
 # "example.com" is a name but "resolv.conf" and "tcp.analysis.flags" are not. Only the last label
 # can tell them apart, so this knows the common endings. Replies are shown as plain text, which
-# leaves a missed name harmless to click.
-DOTTED = re.compile(r"(?i)(?<![\w./-])(?:[\w-]+\.)+([a-z]{2,24})(?![\w-])(/?)")
+# leaves a missed name harmless to click. ".name" is left out because of the field dns.qry.name.
+DOTTED = re.compile(r"(?i)(?<![\w.-])(?:[\w-]+\.)+([a-z]{2,24})(?![\w-])(/?)")
 ENDINGS = frozenset(
     (
-        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name", "dev", "app"),
+        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "dev", "app"),
         *("cloud", "online", "site", "top", "xyz", "test", "example", "invalid", "localhost"),
         *("local", "lan", "home", "internal", "corp", "arpa"),
     )
 )
 NOT_COUNTRIES = frozenset(["gz", "id", "js", "ko", "md", "py", "rc", "sh", "so"])
-# Control characters (PostgreSQL refuses NUL) and marks that reorder the text around them.
-UNPRINTABLE = re.compile(
-    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
-)
+# Control characters (PostgreSQL refuses NUL), invisible marks, some of which reorder the text
+# around them, lone surrogates and unusual line breaks.
+UNPRINTABLE = frozenset(["Cc", "Cf", "Cs", "Zl", "Zp"])
 
 type Prose = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
 type Step = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -113,20 +114,20 @@ def user_message(facts: Sequence[Facts], total_findings: int) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"))
 
 
+def _unprintable(text: str) -> bool:
+    return any(category(char) in UNPRINTABLE and char not in "\t\n\r" for char in text)
+
+
 def _invented(text: str) -> bool:
+    text = normalize("NFKC", text)  # wide digits and dots count as the plain ones
     if INVENTED.search(text):
         return True
-    for candidate in IPV6.findall(text):
-        for value in (candidate, candidate.removesuffix(":")):
-            try:
-                ip_address(value)
-            except ValueError:
-                continue
-            return True
     for match in DOTTED.finditer(text):
         ending = match[1].lower()
         country = len(ending) == 2 and ending not in NOT_COUNTRIES
-        if match[2] or country or ending in ENDINGS:
+        # "name.word/" starts a link, unless it is the middle of a path such as /etc/cron.daily/
+        link = match[2] and text[: match.start()][-1:] != "/"
+        if link or country or ending in ENDINGS:
             return True
     return False
 
@@ -142,7 +143,7 @@ def accept(text: str, count: int, known: Mapping[str, str]) -> Reply:
     for part in reply.texts():
         if any(token not in known for token in TOKEN.findall(part)):
             raise RejectedReply("unknown token")
-        if UNPRINTABLE.search(part):
+        if _unprintable(part):
             raise RejectedReply("control characters")
         if _invented(part):
             raise RejectedReply("invented address or link")

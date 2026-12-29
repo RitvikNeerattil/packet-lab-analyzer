@@ -1,6 +1,7 @@
 """One small adapter per LLM API. Each takes a prompt and returns the JSON text of the answer."""
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal, Protocol
 
@@ -10,6 +11,10 @@ import httpx2
 MAX_REPLY_BYTES = 1_000_000
 MAX_TOKENS = 16_000
 STOPS = frozenset(("refusal", "max_tokens", "schema_enforcement_failed"))
+
+# At INFO and below these write URLs, status lines and bodies, all of which a provider controls.
+for library in ("anthropic", "httpx2", "httpcore2"):
+    logging.getLogger(library).setLevel(logging.WARNING)
 
 type ProviderName = Literal["anthropic", "openai", "gemini"]
 

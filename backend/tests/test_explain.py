@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import logging
 import re
 import threading
 import time
@@ -90,6 +91,7 @@ class FakeApi:
     )
     raw: bytes | None = None
     encoding: str | None = None
+    reason: str | None = None
     pause: float = 0
     url: str = ""
 
@@ -137,7 +139,7 @@ def api() -> Iterator[FakeApi]:
             if fake.delay:
                 fake.delay.wait(10)
             data = fake.answer(self.path, json.loads(body))
-            self.send_response(fake.status)
+            self.send_response(fake.status, fake.reason)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Location", "/elsewhere")
@@ -325,6 +327,8 @@ def test_hostile_bodies_are_refused(api: FakeApi, name: ProviderName, fault: str
 def test_provider_text_is_not_logged(
     api: FakeApi, name: ProviderName, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO)
+    api.reason = "secret-reason"
     api.stop = dict.fromkeys(NAMES, "secret\nforged line")
     assert explain(WITH_FINDINGS[0], connect(api, name), MemoryCache()).source == "rule_based"
     assert "falls back" in caplog.text
@@ -372,6 +376,19 @@ def changed(**change: Any) -> Callable[[str], str]:
         changed(summary="Ask 2001:db8:0:0:0:0:0:1:"),
         changed(plain_english="nul \0 byte"),
         changed(plain_english="\u202egnp.exe"),
+        changed(plain_english="Check HOST_1\u061c now."),
+        changed(plain_english="zero\u200bwidth"),
+        changed(plain_english="line\u2028break"),
+        changed(summary="DNS:2001:db8::1"),
+        changed(summary="Route 2001:db8::/32."),
+        changed(summary="Ask x:2001:db8:0:0:0:0:0:1."),
+        changed(summary="Loopback is ::1."),
+        changed(summary="See //example.com/path"),
+        changed(summary="See //rare.museum/path"),
+        changed(summary="See rare.museum/path"),
+        changed(summary="Ask HOST_1/example.com"),
+        changed(summary="Ask \uff18.8.8.8"),
+        changed(summary="Ask example\uff0ecom"),
         changed(summary=""),
         changed(summary="x" * 1501),
         changed(findings=[]),
@@ -398,6 +415,8 @@ def test_answers_that_break_a_rule_are_rejected(api: FakeApi, text: Callable[[st
         "HOST_1:443",
         "HOST_1's",
         "Edit /etc/resolv.conf, then run ./check.sh.",
+        "Look in /etc/cron.daily/ and ~/.config, and/or in the 50/60 range.",
+        "Check tcp.flags.reset and dns.qry.name.",
         "Filter on tcp.analysis.retransmission, dns.flags.rcode or ip.id at 10:20:30.",
         "Raise net.core.rmem_max, e.g. to 8.5 MB; std::max is not an address.",
         "First line\n\tsecond line",
