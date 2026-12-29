@@ -213,7 +213,7 @@ def test_threads_cannot_start(tmp_path: Path) -> None:
     script = "\n    ".join(
         ["try:", "    threading.Thread(target=print).start()", "except RuntimeError:"]
     )
-    assert probe(tmp_path, script + "\n        raise PermissionError") == "denied"
+    assert probe(tmp_path, script + "\n        raise PermissionError(errno.EPERM, '')") == "denied"
 
 
 def test_refuses_to_lock_down_while_threads_run(tmp_path: Path) -> None:
@@ -224,4 +224,4 @@ def test_refuses_to_lock_down_while_threads_run(tmp_path: Path) -> None:
 
 def test_memory_limit_is_enforced(tmp_path: Path) -> None:
     script = "\n    ".join(["try:", "    bytearray(2 << 30)", "except MemoryError:"])
-    assert probe(tmp_path, script + "\n        raise PermissionError") == "denied"
+    assert probe(tmp_path, script + "\n        raise PermissionError(errno.EPERM, '')") == "denied"
