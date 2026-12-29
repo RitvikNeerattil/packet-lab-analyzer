@@ -26,8 +26,43 @@ jobs:
       - run: uv sync --all-packages --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .
-      - run: uv run mypy engine testgen
-      - run: uv run pytest --cov=packetlab_engine --cov=packetlab_testgen --cov-report=term-missing
+      - run: uv run mypy engine testgen backend
+      - run: uv run pytest -m "not integration" --cov=packetlab_engine --cov=packetlab_testgen --cov-report=term-missing
+
+  backend-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres@localhost/postgres
+      REDIS_URL: redis://localhost
+      UPLOAD_DIR: /tmp/uploads
+      DEMO_DIR: /tmp/demos
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - run: uv sync --all-packages --locked
+      - run: uv run migrate
+      - run: uv run pytest -m integration --junitxml=integration.xml
+      - name: Reject skipped integration tests
+        run: |
+          uv run python -c 'import xml.etree.ElementTree as ET
+          report = ET.parse("integration.xml")
+          assert report.findall(".//testcase") and not report.findall(".//skipped")'
 
   secrets:
     runs-on: ubuntu-latest
