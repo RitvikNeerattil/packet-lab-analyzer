@@ -27,7 +27,20 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy engine testgen
-      - run: uv run pytest --cov=packetlab_engine --cov=packetlab_testgen --cov-report=term-missing
+      - run: uv run pytest -m "not slow" --cov=packetlab_engine --cov=packetlab_testgen --cov-report=term-missing
+
+  limits:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - run: uv sync --all-packages --locked
+      - run: uv run pytest -m slow -s
 
   secrets:
     runs-on: ubuntu-latest
