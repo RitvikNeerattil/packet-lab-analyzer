@@ -36,6 +36,8 @@ and a placeholder README), which had to exist before a pull request could.
 | 16 | 2026-12-29 | Engine type contract | Claude | Define the shared packet, finding, detector and limits types so tickets can run in parallel | Written with 9 tests. Sent to GPT for review. |
 | 17 | 2026-12-29 | Review of PR 3 | GPT | Check that the types serve every detector and cannot carry credentials or payloads | Changes requested: the evidence type accepted raw `bytes`, because Python treats them as a sequence of integers. |
 | 18 | 2026-12-29 | Fix for PR 3 | Claude | Close the hole | Concrete list and tuple types, plus a type test that fails if byte buffers are ever accepted again. |
+| 19 | 2026-12-29 | Re-review of PR 3 | GPT | Prove the hole is closed and the type test would catch it coming back | Approved after restoring the old type and seeing the test fail. Merged by Claude. |
+| 20 | 2026-12-29 | Capture generator framework | Claude | Seeded capture builder, scenario registry, scorer, address audit | Written from the spec only. Scenarios follow Gemini's test plan. |
 
 ## Disagreements
 
