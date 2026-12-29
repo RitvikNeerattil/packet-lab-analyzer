@@ -193,8 +193,8 @@ def dual_stack_stall(cap: Capture) -> None:
     own = {id(frame) for frame in cap.frames[marker:]}
     cap.sort()
     spots = [i for i, frame in enumerate(cap.frames) if id(frame) in own]
-    for spot in cap.rng.sample(spots[5:25], 2):
-        cap.rewind(spot, spot, cap.rng.randint(1, 40) * MS)
+    for spot in cap.rng.sample(spots[8:25:2], 2):
+        cap.rewind(spot, spot, cap.rng.randint(100, 300) * MS)
     last = flow(cap)
     last.send(15 * SECOND, last.client, "A")
 

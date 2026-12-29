@@ -55,8 +55,8 @@ def test_runs_the_real_engine_from_a_file(index: int) -> None:
 def test_blind_engine_is_reported_as_blind(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(evaluate, "engine", lambda _stream: ([], []))
     data = report("dev", [run_one("MIX-01", "dev", 0)])
-    assert data["micro"]["recall"] == 0.0  # type: ignore[index]
-    assert data["micro"]["precision"] is None  # type: ignore[index]
+    assert data["micro"]["recall"] == 0.0
+    assert data["micro"]["precision"] is None
 
 
 def test_published_accuracy_is_what_the_engine_scores_now() -> None:
