@@ -3,8 +3,8 @@
 import json
 import re
 from collections.abc import Mapping, Sequence
-from ipaddress import ip_address
 from typing import Annotated, Any
+from unicodedata import category, normalize
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -54,31 +54,74 @@ SCHEMA: dict[str, Any] = {
 }
 
 TOKEN = re.compile(r"(?i)(?<![a-z0-9_])(?:HOST|MAC|NAME|OID)_[0-9]\w*")
-# Addresses and links can only be made up, because none were sent. IPv4, MAC and links here.
+# Addresses and links can only be made up, because none were sent.
 INVENTED = re.compile(
-    r"""(?ix) :// | (?<![\w.])www\.
-    | (?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)
-    | (?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}
+    r"""(?ix)
+      // | (?<!\w)www\.
+    | (?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)                      # IPv4
+    | (?<!\w)[0-9a-f]{1,4}:: | ::[0-9a-f]{1,4}(?!\w)                  # short IPv6
+    | (?<!\w)(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}(?!\w)                 # full IPv6
+    | (?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}                               # MAC
     | (?<![\w.])[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}(?!\.?\w)
     """
 )
-IPV6 = re.compile(r"(?i)(?<![\w:])(?=[0-9a-f]*:[0-9a-f]*:)[0-9a-f:]+")
-# "example.com" is a name but "resolv.conf" and "tcp.analysis.flags" are not. Only the last label
-# can tell them apart, so this knows the common endings. Replies are shown as plain text, which
-# leaves a missed name harmless to click.
-DOTTED = re.compile(r"(?i)(?<![\w./-])(?:[\w-]+\.)+([a-z]{2,24})(?![\w-])(/?)")
-ENDINGS = frozenset(
+# No name was sent either, so a dotted word is refused unless it is known to be something else.
+# Listing what is allowed keeps every other ending out, including ones that do not exist yet.
+# A last label with a digit or an underscore, as in "net.ipv4.tcp_rmem", cannot end a host name.
+DOTTED = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
+ENDS_A_NAME = re.compile(r"(?:xn--|[^\W\d_]{2,}(?![^\W-]))")
+FILES = frozenset(
+    ["cap", "cfg", "conf", "exe", "gz", "ini", "log", "pcap", "pcapng", "service", "txt"]
+)
+# What follows the host in a link: a port, a path, a query or a fragment.
+LINK_TAIL = re.compile(r"\.?(?::\d|[/\\?#][^\s/])")
+# Display filter fields and kernel settings that a host name could look like.
+FIELDS = frozenset(
     (
-        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name", "dev", "app"),
-        *("cloud", "online", "site", "top", "xyz", "test", "example", "invalid", "localhost"),
-        *("local", "lan", "home", "internal", "corp", "arpa"),
+        *("arp.duplicate-address-detected", "arp.duplicate-address-frame", "arp.isannouncement"),
+        *("arp.isgratuitous", "arp.isprobe", "arp.opcode"),
+        *("dns.a", "dns.aaaa", "dns.cname", "dns.flags", "dns.flags.aa", "dns.flags.ad"),
+        *("dns.flags.authoritative", "dns.flags.cd", "dns.flags.opcode", "dns.flags.ra"),
+        *("dns.flags.rcode", "dns.flags.rd", "dns.flags.recavail", "dns.flags.recdesired"),
+        *("dns.flags.response", "dns.flags.tc", "dns.flags.truncated", "dns.id"),
+        *("dns.qry.class", "dns.qry.name", "dns.qry.type", "dns.resp.name", "dns.resp.ttl"),
+        *("dns.resp.type", "dns.time"),
+        *("dhcp.option.dhcp", "dhcp.option.hostname"),
+        *("eth.addr", "eth.dst", "eth.dst.ig", "eth.dst.lg", "eth.ig", "eth.lg", "eth.src"),
+        *("eth.src.ig", "eth.src.lg", "eth.type"),
+        *("frame.len", "frame.number", "frame.protocols", "frame.time"),
+        *("icmp.code", "icmp.type", "icmpv6.code", "icmpv6.type"),
+        *("ip.addr", "ip.dst", "ip.flags", "ip.flags.df", "ip.flags.mf", "ip.flags.rb"),
+        *(
+            "ip.checksum",
+            "ip.host",
+            "ip.id",
+            "ip.len",
+            "ip.proto",
+            "ip.src",
+            "ip.ttl",
+            "ip.version",
+        ),
+        *("ipv6.addr", "ipv6.dst", "ipv6.hlim", "ipv6.nxt", "ipv6.src"),
+        *("net.ipv4.conf.all.forwarding", "net.ipv6.conf.all.forwarding"),
+        *("snmp.community", "snmp.version"),
+        *("tcp.ack", "tcp.analysis", "tcp.analysis.flags", "tcp.analysis.retransmission"),
+        *("tcp.connection.fin", "tcp.connection.rst", "tcp.connection.syn", "tcp.dstport"),
+        *("tcp.flags", "tcp.flags.ack", "tcp.flags.fin", "tcp.flags.push", "tcp.flags.reset"),
+        *("tcp.flags.syn", "tcp.len", "tcp.port", "tcp.seq", "tcp.srcport", "tcp.stream"),
+        *("tcp.checksum", "tcp.payload", "tcp.window"),
+        *("udp.checksum", "udp.dstport", "udp.length", "udp.port", "udp.srcport", "udp.stream"),
+        *("vlan.etype", "vlan.id", "vlan.priority"),
     )
 )
-NOT_COUNTRIES = frozenset(["gz", "id", "js", "ko", "md", "py", "rc", "sh", "so"])
-# Control characters (PostgreSQL refuses NUL) and marks that reorder the text around them.
-UNPRINTABLE = re.compile(
-    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+LOCAL_PATH = re.compile(
+    r"(?<![\w/.:-])(?:/(?:etc|opt|proc|run|sys|tmp|usr|var)|\.|~)(?:/[\w.-]*\w)+(?![\w-])/?"
 )
+# The variation selectors only choose how an emoji is drawn.
+FOLDED = str.maketrans({"\u3002": ".", "\uff61": ".", "\ufe0e": None, "\ufe0f": None})
+# Control characters (PostgreSQL refuses NUL), invisible marks, some of which reorder the text
+# around them, lone surrogates and unusual line breaks.
+UNPRINTABLE = frozenset(["Cc", "Cf", "Cs", "Zl", "Zp"])
 
 type Prose = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
 type Step = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -113,20 +156,28 @@ def user_message(facts: Sequence[Facts], total_findings: int) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"))
 
 
+def _unprintable(text: str) -> bool:
+    return any(category(char) in UNPRINTABLE and char not in "\t\n\r" for char in text)
+
+
 def _invented(text: str) -> bool:
-    if INVENTED.search(text):
+    # Wide digits and the other dots that a browser accepts in names count as the plain ones.
+    text = normalize("NFKC", text.translate(FOLDED))
+    # A mark that did not merge with its letter would split a name in two.
+    if INVENTED.search(text) or any(category(char).startswith("M") for char in text):
         return True
-    for candidate in IPV6.findall(text):
-        for value in (candidate, candidate.removesuffix(":")):
-            try:
-                ip_address(value)
-            except ValueError:
-                continue
-            return True
+    text = LOCAL_PATH.sub(" ", text)
     for match in DOTTED.finditer(text):
-        ending = match[1].lower()
-        country = len(ending) == 2 and ending not in NOT_COUNTRIES
-        if match[2] or country or ending in ENDINGS:
+        name = match[0].lower()
+        ending = name.rpartition(".")[2].strip("_-")
+        if not ENDS_A_NAME.match(ending):
+            continue
+        # "ip.src/ip.dst" is a pair of fields, but "ip.id/login" is a link.
+        after = DOTTED.match(text, match.end() + 1)
+        pair = text.startswith("/", match.end()) and after and after[0].lower() in FIELDS
+        link = LINK_TAIL.match(text, match.end()) and not (pair and name in FIELDS)
+        user = text[: match.start()].endswith("@")
+        if link or user or (name not in FIELDS and ending not in FILES):
             return True
     return False
 
@@ -142,7 +193,7 @@ def accept(text: str, count: int, known: Mapping[str, str]) -> Reply:
     for part in reply.texts():
         if any(token not in known for token in TOKEN.findall(part)):
             raise RejectedReply("unknown token")
-        if UNPRINTABLE.search(part):
+        if _unprintable(part):
             raise RejectedReply("control characters")
         if _invented(part):
             raise RejectedReply("invented address or link")

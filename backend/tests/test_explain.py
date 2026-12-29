@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import logging
 import re
 import threading
 import time
@@ -90,6 +91,7 @@ class FakeApi:
     )
     raw: bytes | None = None
     encoding: str | None = None
+    reason: str | None = None
     pause: float = 0
     url: str = ""
 
@@ -137,7 +139,7 @@ def api() -> Iterator[FakeApi]:
             if fake.delay:
                 fake.delay.wait(10)
             data = fake.answer(self.path, json.loads(body))
-            self.send_response(fake.status)
+            self.send_response(fake.status, fake.reason)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Location", "/elsewhere")
@@ -325,6 +327,8 @@ def test_hostile_bodies_are_refused(api: FakeApi, name: ProviderName, fault: str
 def test_provider_text_is_not_logged(
     api: FakeApi, name: ProviderName, caplog: pytest.LogCaptureFixture
 ) -> None:
+    caplog.set_level(logging.INFO)
+    api.reason = "secret-reason"
     api.stop = dict.fromkeys(NAMES, "secret\nforged line")
     assert explain(WITH_FINDINGS[0], connect(api, name), MemoryCache()).source == "rule_based"
     assert "falls back" in caplog.text
@@ -372,6 +376,60 @@ def changed(**change: Any) -> Callable[[str], str]:
         changed(summary="Ask 2001:db8:0:0:0:0:0:1:"),
         changed(plain_english="nul \0 byte"),
         changed(plain_english="\u202egnp.exe"),
+        changed(plain_english="Check HOST_1\u061c now."),
+        changed(plain_english="zero\u200bwidth"),
+        changed(plain_english="line\u2028break"),
+        changed(summary="DNS:2001:db8::1"),
+        changed(summary="Route 2001:db8::/32."),
+        changed(summary="Ask x:2001:db8:0:0:0:0:0:1."),
+        changed(summary="Loopback is ::1."),
+        changed(summary="See //example.com/path"),
+        changed(summary="See //rare.museum/path"),
+        changed(summary="See rare.museum/path"),
+        changed(summary="Ask HOST_1/example.com"),
+        changed(summary="Ask \uff18.8.8.8"),
+        changed(summary="Ask example\uff0ecom"),
+        changed(summary="Ask example\u3002com"),
+        changed(summary="Ask example\uff61com"),
+        changed(summary="Check the wildcard *.example.com."),
+        changed(summary="Check .example.com."),
+        changed(summary="Ask dns.example.de."),
+        changed(summary="See tcp.example.com/path"),
+        changed(summary="Check dns.zz."),
+        changed(summary="Check ip.zz."),
+        changed(summary="Check dns.src.zz."),
+        changed(summary="Check ip.flags.zz."),
+        changed(summary="Check ip.flags.tc."),
+        changed(summary="See net.zz/login."),
+        changed(summary="See dns.invalidtld/c2."),
+        changed(summary="See tcp.sh/install."),
+        changed(summary="Get install.sh now."),
+        changed(summary="See dns.id/login."),
+        changed(summary="See vlan.id/login"),
+        changed(summary="See tcp.analysis.ninja."),
+        changed(summary="See host.xn--0zwm56d/path."),
+        changed(summary="Ask host.xn--0zwm56d."),
+        changed(summary="Ask host.\u0440\u0444."),
+        changed(summary="See evil.com-it helps."),
+        changed(summary="See evil.com_"),
+        changed(summary="Ask HOST_1.evil.museum"),
+        changed(summary="See x/etc/evil.zone."),
+        changed(summary="See http:/evil.zone"),
+        changed(summary="See resolv.conf/path"),
+        changed(summary="See dns.id:443/login"),
+        changed(summary="See user@dns.id now"),
+        changed(summary="See user@dns.id:8080/c2"),
+        changed(summary="See dns.id./login"),
+        changed(summary="See ip.src/ip.dst:8080/login"),
+        changed(summary="See dns.id?x=1"),
+        changed(summary="See dns.id#x"),
+        changed(summary="See dns.id\\login"),
+        changed(summary="See dns.id:443"),
+        changed(summary="See host\u0302.example/login"),
+        changed(summary="See test\u0302.example"),
+        changed(summary="See example.t\u0302est"),
+        changed(summary="See evil\ufe0f.zone"),
+        changed(summary="See x.service/path"),
         changed(summary=""),
         changed(summary="x" * 1501),
         changed(findings=[]),
@@ -398,7 +456,18 @@ def test_answers_that_break_a_rule_are_rejected(api: FakeApi, text: Callable[[st
         "HOST_1:443",
         "HOST_1's",
         "Edit /etc/resolv.conf, then run ./check.sh.",
+        "Look in /etc/cron.daily/ and ~/.config, and/or in the 50/60 range.",
+        "Check tcp.flags.reset and dns.qry.name.",
+        "Compare the ip.src/ip.dst pair and tcp.srcport/tcp.dstport.",
+        "Check ip.flags.df, ip.flags.mf, eth.dst.ig and dns.flags.tc == 1.",
         "Filter on tcp.analysis.retransmission, dns.flags.rcode or ip.id at 10:20:30.",
+        "Filter on arp.duplicate-address-detected or tcp.analysis.zero_window, then vlan.id/ip.id",
+        "It moved 10.5/8.2 MB over 802.11a/802.11n links, vlan.id / tcp.port as well.",
+        "Save it as capture.pcap, 802.11ac at 2.4GHz, for 1.5-second gaps on eth0.100.",
+        "Set net.ipv4.tcp_rmem in /etc/sysctl.d/99-net.conf, see /var/log/syslog.",
+        "Filter by tcp.payload or tcp.checksum. \u26a0\ufe0f Is it vlan.id? Then: ip.id.",
+        "Restart systemd-resolved.service, open capture.pcap.gz, set net.ipv6.conf.all.forwarding.",
+        "A na\u00efve caf\u0065\u0301 name",
         "Raise net.core.rmem_max, e.g. to 8.5 MB; std::max is not an address.",
         "First line\n\tsecond line",
     ],

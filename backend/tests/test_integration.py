@@ -1,8 +1,10 @@
+import json
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from ipaddress import ip_network
+from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
 
@@ -150,7 +152,8 @@ def test_demo(cfg: Settings, store: Store) -> None:
     path.write_bytes(FILES["file"][1])
     with TestClient(create_app(cfg), client=("192.0.2.2", 1234)) as client:
         assert client.get("/readyz").status_code == 200
-        assert client.get("/api/v1/demos").json()[0]["name"] == "demo"
+        listed = client.get("/api/v1/demos").json()
+        assert [(d["name"], d["title"]) for d in listed] == [("demo", "Demo")]
         check(client.post("/api/v1/demos/unknown"), 404, "NOT_FOUND")
         r = client.post("/api/v1/demos/demo")
         assert r.status_code == 202
@@ -160,6 +163,18 @@ def test_demo(cfg: Settings, store: Store) -> None:
         assert job.args == [r.json()["id"]]
         assert store.delete(r.json()["id"], 0) and path.exists()
         admission.redis.close()
+
+
+def test_the_bundled_demos_are_described_and_in_order(cfg: Settings, store: Store) -> None:
+    folder = Path(__file__).resolve().parents[2] / "demo" / "pcaps"
+    bundled = cfg.model_copy(update={"demo_dir": folder})
+    with TestClient(create_app(bundled), client=("192.0.2.2", 1234)) as client:
+        listed = client.get("/api/v1/demos").json()
+    assert [d["name"] for d in listed] == list(json.loads((folder / "demos.json").read_text()))
+    assert len(listed) == len(list(folder.glob("*.pcap")))
+    for demo in listed:
+        assert demo.keys() == {"name", "title", "description", "expected_highlights"}
+        assert demo["description"] and demo["expected_highlights"]
 
 
 def test_limits(cfg: Settings, store: Store) -> None:

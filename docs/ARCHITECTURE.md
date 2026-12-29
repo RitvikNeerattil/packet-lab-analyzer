@@ -158,8 +158,8 @@ installed a handler, and the server has none. It also marks itself
 non-dumpable, so a process with the same uid cannot attach to it or read its
 descriptors. Consecutive jobs are tested for leftover processes, and the tests make the
 clean-up fail to check that the server then quits. Files and IPC objects cannot be left
-behind, because the filter refuses to create any, which is tested too. Throughput scales by running more parser containers, not by sharing
-one.
+behind, because the filter refuses to create any, which is tested too. Throughput scales
+by running more parser containers, not by sharing one.
 
 The reply is newline-delimited JSON: progress events followed by one `result` or
 `error` from the job, then one `end` line from the server that says how the job ended

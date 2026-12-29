@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import secrets
 import tempfile
@@ -62,6 +63,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for p in sorted(cfg.demo_dir.glob("*"))
         if p.suffix in {".pcap", ".pcapng"} and not p.is_symlink() and p.is_file()
     }
+    manifest = cfg.demo_dir / "demos.json"
+    about = json.loads(manifest.read_text(encoding="utf-8")) if manifest.is_file() else {}
     engine = create_engine(cfg.db, hide_parameters=True, connect_args={"connect_timeout": 3})
     store = Store(engine, cfg.upload_dir)
     admission = Admission(cfg, engine)
@@ -151,8 +154,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "title": name.replace("_", " ").title(),
                 "description": "Synthetic capture",
                 "expected_highlights": [],
+                **about.get(name, {}),
             }
-            for name in demos
+            for name in [*about, *sorted(demos.keys() - about.keys())]
+            if name in demos
         ]
 
     async def submit(request: Request, demo: Path | None = None) -> Response:
