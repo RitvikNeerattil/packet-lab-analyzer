@@ -68,7 +68,7 @@ INVENTED = re.compile(
 # "example.com" is a name but "resolv.conf" and "tcp.analysis.flags" are not. Only the last label
 # can tell them apart, so this knows the common endings. Replies are shown as plain text, which
 # leaves a missed name harmless to click. ".name" is left out because of the field dns.qry.name.
-DOTTED = re.compile(r"(?i)(?<![\w-])([\w-]+)\.(?:[\w-]+\.)*([a-z]{2,24})(?![\w-])(/?)")
+DOTTED = re.compile(r"(?i)(?<![\w-])((?:[\w-]+\.)+[a-z]{2,24})(?![\w-])(/?)")
 ENDINGS = frozenset(
     (
         *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "dev", "app"),
@@ -84,6 +84,8 @@ FIELDS = frozenset(
         *("tcp", "udp", "vlan"),
     )
 )
+# With these in between, two last letters are a field too: "ip.flags.df", "eth.dst.ig".
+SUBFIELDS = frozenset(["dst", "flags", "src"])
 IDEOGRAPHIC_DOTS = str.maketrans("\u3002\uff61", "..")
 # Control characters (PostgreSQL refuses NUL), invisible marks, some of which reorder the text
 # around them, lone surrogates and unusual line breaks.
@@ -132,11 +134,12 @@ def _invented(text: str) -> bool:
     if INVENTED.search(text):
         return True
     for match in DOTTED.finditer(text):
-        start, ending = match[1].lower(), match[2].lower()
-        country = len(ending) == 2 and ending not in NOT_COUNTRIES
+        start, *middle, ending = match[1].lower().split(".")
+        short_field = start in FIELDS and SUBFIELDS.issuperset(middle)
+        country = len(ending) == 2 and ending not in NOT_COUNTRIES and not short_field
         # "name.word/" starts a link, unless it is part of a path such as /etc/cron.daily/
         part_of_path = text[: match.start()].endswith("/")
-        link = match[3] and not part_of_path and start not in FIELDS
+        link = match[2] and not part_of_path and start not in FIELDS
         if link or country or ending in ENDINGS:
             return True
     return False
