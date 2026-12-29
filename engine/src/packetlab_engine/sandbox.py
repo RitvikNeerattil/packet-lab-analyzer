@@ -1,10 +1,12 @@
 """Self-imposed restrictions for a parser job. Linux only.
 
 A job calls lock_down() after its imports and before it reads one byte of a capture.
-From then on the kernel refuses everything outside a short allowlist: no sockets, no
-new processes, no signals, no IPC, and no opening files for writing. The restrictions
-cannot be undone by the process. This is a second wall: the container already has no
-network, no secrets and a read-only root.
+From then on the kernel refuses everything outside a short allowlist: no sockets, no new
+processes, no signals to other processes, no System V or POSIX IPC objects, and no
+opening files for writing. Reading files, handling its own signals and writing to
+descriptors it already holds stay possible. The restrictions cannot be undone by the
+process. This is a second wall: the container already has no network, no secrets and a
+read-only root.
 """
 
 import ctypes
@@ -34,6 +36,10 @@ OFFSET_NUMBER = 0
 OFFSET_ARCH = 4
 OFFSET_ARGS = 16
 
+# Reading and copying descriptors and their flags, as the interpreter does. The other
+# commands stay out: F_SETOWN, for one, directs signals at another process.
+FCNTL_COMMANDS = (0, 1, 2, 3, 1030)  # DUPFD, GETFD, SETFD, GETFL, DUPFD_CLOEXEC
+
 WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o2000  # WRONLY, RDWR, CREAT, TRUNC, APPEND
 
 
@@ -47,6 +53,8 @@ class Arch:
     allowed: dict[str, int]
     open_calls: dict[str, tuple[int, int]]
     """Name to (number, index of the flags argument). Allowed read-only."""
+    fcntl: int
+    """Allowed for FCNTL_COMMANDS only."""
 
 
 X86_64 = Arch(
@@ -76,7 +84,6 @@ X86_64 = Arch(
         "nanosleep": 35,
         "getpid": 39,
         "exit": 60,
-        "fcntl": 72,
         "getcwd": 79,
         "readlink": 89,
         "gettimeofday": 96,
@@ -88,7 +95,7 @@ X86_64 = Arch(
         "sigaltstack": 131,
         "gettid": 186,
         "futex": 202,
-        "getdents64": 217,
+        "getdents64": 217,  # imports list directories
         "restart_syscall": 219,
         "clock_gettime": 228,
         "clock_getres": 229,
@@ -102,13 +109,13 @@ X86_64 = Arch(
         "rseq": 334,
     },
     open_calls={"open": (2, 1), "openat": (257, 2)},
+    fcntl=72,
 )
 
 AARCH64 = Arch(
     audit_id=0xC00000B7,
     allowed={
         "getcwd": 17,
-        "fcntl": 25,
         "close": 57,
         "getdents64": 61,
         "lseek": 62,
@@ -153,13 +160,18 @@ AARCH64 = Arch(
         "rseq": 293,
     },
     open_calls={"openat": (56, 2)},
+    fcntl=25,
 )
 
 ARCHES = {"x86_64": X86_64, "aarch64": AARCH64}
 
 
 def build_filter(arch: Arch) -> bytes:
-    """Compile the allowlist to classic BPF. Anything not listed fails with EPERM."""
+    """Compile the allowlist to classic BPF.
+
+    A call that is not listed fails with EPERM. A call made through another
+    architecture's interface kills the process, because its numbers mean other things.
+    """
     deny = RET_ERRNO | errno.EPERM
 
     def op(code: int, k: int, if_true: int = 0, if_false: int = 0) -> bytes:
@@ -181,7 +193,13 @@ def build_filter(arch: Arch) -> bytes:
             op(RETURN, deny),
             op(RETURN, RET_ALLOW),
         ]
-    program.append(op(RETURN, deny))
+    program += [
+        op(JUMP_EQUAL, arch.fcntl, 0, 2 + 2 * len(FCNTL_COMMANDS)),
+        op(LOAD_WORD, OFFSET_ARGS + 8),  # the kernel reads the command as 32 bits
+    ]
+    for command in FCNTL_COMMANDS:
+        program += [op(JUMP_EQUAL, command, 0, 1), op(RETURN, RET_ALLOW)]
+    program += [op(RETURN, deny), op(RETURN, deny)]
     return b"".join(program)
 
 
@@ -199,7 +217,7 @@ def _prctl(option: int, arg2: int, arg3: object = 0) -> None:
 
 
 def make_undumpable() -> None:
-    """Stop same-uid processes from attaching to this one or reading its /proc files."""
+    """Keep same-uid processes from attaching, or reading /proc files such as mem and fd."""
     _prctl(PR_SET_DUMPABLE, 0)
 
 
