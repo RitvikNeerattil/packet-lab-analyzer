@@ -23,6 +23,12 @@ class Counts:
         """None when nothing was expected."""
         return self.tp / (self.tp + self.fn) if self.tp + self.fn else None
 
+    @property
+    def f1(self) -> float | None:
+        """None when nothing was expected and nothing predicted."""
+        total = 2 * self.tp + self.fp + self.fn
+        return 2 * self.tp / total if total else None
+
 
 @dataclass(slots=True)
 class Scoreboard:

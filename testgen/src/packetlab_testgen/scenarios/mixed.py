@@ -186,9 +186,14 @@ def dual_stack_stall(cap: Capture) -> None:
     waiting.ask(SECOND, "stale.example.test", "AAAA")
     agent = cap.host6(2)
     send(cap, 9 * SECOND, agent, cap.host6(3), v2_trap(f"{STANDARD}.4", inform=True))
+    # Clock steps hit a flow without mirrored copies: they would pull a pair apart.
+    late = flow(cap)
+    marker = len(cap.frames)
+    stream(late, 100 * MS, 30, 200, 60 * MS)
+    own = {id(frame) for frame in cap.frames[marker:]}
     cap.sort()
-    for _ in range(2):
-        spot = cap.rng.randint(5, 25)
+    spots = [i for i, frame in enumerate(cap.frames) if id(frame) in own]
+    for spot in cap.rng.sample(spots[5:25], 2):
         cap.rewind(spot, spot, cap.rng.randint(1, 40) * MS)
     last = flow(cap)
     last.send(15 * SECOND, last.client, "A")

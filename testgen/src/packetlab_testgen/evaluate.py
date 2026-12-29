@@ -101,6 +101,7 @@ def _row(name: str, counts: Counts) -> dict[str, object]:
         "fn": counts.fn,
         "precision": counts.precision,
         "recall": counts.recall,
+        "f1": counts.f1,
     }
 
 

@@ -15,6 +15,9 @@ def test_every_kind_of_mistake_lowers_a_score() -> None:
     assert mistakes([outcome(right)]) == []
     missed = score([outcome(right[:1])])
     assert (missed.micro().precision, missed.micro().recall) == (1.0, 0.5)
+    assert missed.micro().f1 == pytest.approx(2 / 3)
+    assert missed.of("tcp_zero_window").f1 == 0.0
+    assert missed.of("arp_spoofing").f1 is None
     invented = score([outcome((*right, ("arp_spoofing", "c")))])
     assert invented.of("arp_spoofing").precision == 0.0
     assert invented.micro().recall == 1.0

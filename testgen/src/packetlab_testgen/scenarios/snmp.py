@@ -60,7 +60,8 @@ def send(cap: Capture, t: int, src: Host, dst: Host, message: Any, dport: int = 
 @scenario("SNMP-POS-01", POS, TRAP)
 def v1_generic(cap: Capture) -> None:
     first, second, manager = cap.host(LAN_A), cap.host(LAN_A), cap.host(WAN)
-    send(cap, 0, first, manager, v1_trap(2))
+    agent = "192.0.2.99" if first.ip != "192.0.2.99" else "192.0.2.98"
+    send(cap, 0, first, manager, v1_trap(2, agent=agent))
     send(cap, 500 * MS, second, manager, v1_trap(0, community="labsecret"))
     cap.expect(TRAP, f"{first.ip}|linkDown")
     cap.expect(TRAP, f"{second.ip}|coldStart")
