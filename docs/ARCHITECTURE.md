@@ -135,26 +135,36 @@ The server is PID 1 in its container and handles one job at a time:
    gets two descriptors, the capture (checked to be a regular file, read-only) and
    an output pipe, and an empty environment.
 2. Before reading a byte of the capture, the job finishes its imports, makes itself
-   non-dumpable, sets rlimits (CPU seconds, address space, file size 0, open files, no
-   core dump) and `no_new_privs`, then installs a seccomp filter. Imports come first
-   because they are our own code and no capture data has been read yet. The filter denies sockets, starting or
-   signalling processes, `ptrace` and its relatives, System V and POSIX IPC, and
-   opening, creating or renaming anything for writing. It also refuses unexpected
-   CPU architectures. If the filter cannot be installed, the job fails.
+   non-dumpable, sets rlimits (CPU seconds, address space, open files, and zero for file
+   size, core dumps, processes, locked memory and message queues) and `no_new_privs`,
+   then installs a seccomp filter. Imports come first because they are our own code and
+   no capture data has been read yet. From here on the job can compute, use memory, and
+   read and write its two descriptors. It cannot open or even look up a file, open a
+   socket, start or signal a process, use IPC, or map executable memory. The filter
+   kills the job on a call through a foreign CPU architecture. If any step fails, the
+   job ends.
 3. The server relays bounded output and enforces the wall clock limit.
 4. After every job the server sends `SIGKILL` to every other process in the
    container and reaps until none remain. If it cannot confirm that, it exits, and
    the container is replaced before another job is accepted.
 
+The filter cannot take away what the job already has, and it cannot stop a job from
+waiting forever. The clean start in step 1 and the wall clock limit in step 3 are
+therefore part of the protection, not a convenience. The filter is tested on x86_64
+Linux. The one for aarch64 is only checked by an interpreter in the tests.
+
 The kernel drops signals sent to PID 1 from inside its own namespace unless PID 1
-installed a handler, and the server installs none. It also marks itself
+installed a handler, and the server has none. It also marks itself
 non-dumpable, so a process with the same uid cannot attach to it or read its
 descriptors. Consecutive jobs are tested for leftover results, files, IPC objects
 and processes. Throughput scales by running more parser containers, not by sharing
 one.
 
 The reply is newline-delimited JSON: progress events followed by one `result` or
-`error`. The worker treats that stream as hostile too. It caps the size, validates
+`error` from the job, then one `end` line from the server that says how the job ended
+(timeout, killed, too much output, or by itself). The job can forge any line except
+the last one, so a result counts only if the final line is `end` without an error
+code. The worker treats that stream as hostile too. It caps the size, validates
 against a strict schema that rejects unknown fields, and maps anything unexpected
 to a generic error code.
 

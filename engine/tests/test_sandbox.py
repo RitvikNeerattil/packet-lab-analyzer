@@ -12,20 +12,22 @@ import pytest
 if sys.platform != "linux":
     pytest.skip("uses Linux kernel features", allow_module_level=True)
 
+import packetlab_testgen.scenarios  # noqa: F401  (registers the catalogue)
 from packetlab_engine import sandbox
+from packetlab_testgen.registry import SCENARIOS, generate, instance_seed
 
 pytestmark = pytest.mark.linux
 
 SETUP = """
-import ctypes, errno, fcntl, mmap, multiprocessing, os, signal, socket, subprocess, sys, threading
+import ctypes, errno, fcntl, json, mmap, os, signal, socket, subprocess, sys, threading, time
 from packetlab_engine.sandbox import lock_down
 early = open(sys.argv[1], "rb")
 target = sys.argv[2]
 parent = os.getppid()  # looked up here because the sandbox refuses the call
 assert parent > 0
+libc = ctypes.CDLL(None, use_errno=True)
 {before}
 {lock}
-libc = ctypes.CDLL(None, use_errno=True)
 QUEUE = b"/packetlab-test-%d" % os.getpid()
 def raw(result):
     if result == -1:
@@ -69,12 +71,11 @@ def probe(tmp_path: Path, action: str, before: str = "", lock: str = LOCK) -> st
     "action",
     [
         "assert early.read() == b'capture bytes'",
-        "open(sys.argv[1], 'rb').read()",
         "bytearray(50_000_000)",
-        "import json, decimal, ipaddress; json.dumps({'a': 1})",
+        "json.dumps({'a': 1.5})",
         "os.urandom(16)",
-        "os.close(os.dup(early.fileno()))",
-        "assert os.get_inheritable(early.fileno()) is False",
+        "os.lseek(early.fileno(), 0, os.SEEK_CUR); os.fstat(early.fileno())",
+        "time.monotonic()",
     ],
 )
 def test_work_a_parser_needs_still_works(tmp_path: Path, action: str) -> None:
@@ -91,11 +92,16 @@ PAIRED = [
     "os.kill(parent, 0)",
     "os.kill(-1, 0)",
     "os.kill(child.pid, signal.SIGTERM)",
+    "open(sys.argv[1], 'rb')",
     "open(target, 'wb')",
     "open(sys.argv[1], 'ab')",
     "open(sys.argv[1], 'r+b')",
     "os.open(target, os.O_CREAT | os.O_RDONLY)",
     "os.open(os.path.dirname(target), os.O_TMPFILE | os.O_RDWR)",
+    "os.stat(sys.argv[1])",
+    "os.listdir('/')",
+    "os.readlink('/proc/self/exe')",
+    "os.getcwd()",
     "os.mkdir(target)",
     "os.symlink('x', target)",
     "os.link(sys.argv[1], target)",
@@ -112,6 +118,9 @@ PAIRED = [
     "libc.msgctl(raw(libc.msgget(0, 0o1600)), 0, None)",
     "raw(libc.mq_open(QUEUE, os.O_CREAT | os.O_RDWR, 0o600, None)); libc.mq_unlink(QUEUE)",
     "raw(libc.prctl(4, 1, 0, 0, 0))",
+    "os.dup(early.fileno())",
+    "time.sleep(0.001)",
+    "mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_EXEC)",
     "fcntl.fcntl(early, fcntl.F_SETOWN, parent)",
     "fcntl.fcntl(early, fcntl.F_SETFL, os.O_NONBLOCK)",
 ]
@@ -152,28 +161,51 @@ def status_of(output: str) -> dict[str, str]:
 
 
 def test_limits_and_flags_are_really_set(tmp_path: Path) -> None:
-    action = "print(open('/proc/self/limits').read(), open('/proc/self/status').read(), sep='\\n')"
-    output = probe(tmp_path, action, lock="lock_down(cpu_seconds=7, address_space_bytes=1 << 29)")
+    # Opened before the lock and read after it: the kernel writes the text on reading.
+    before = "files = [open('/proc/self/limits'), open('/proc/self/status')]"
+    action = "print(*(f.read() for f in files), sep='\\n')"
+    lock = "lock_down(cpu_seconds=7, address_space_bytes=1 << 29)"
+    output = probe(tmp_path, action, before, lock)
     seen = {line[:25].strip(): line[25:].split()[:2] for line in output.splitlines()}
     assert seen["Max cpu time"] == ["7", "7"]
     assert seen["Max address space"] == [str(1 << 29)] * 2
-    for name in ("Max file size", "Max core file size", "Max locked memory", "Max msgqueue size"):
-        assert seen[name] == ["0", "0"], name
     assert seen["Max open files"] == ["32", "32"]
-    locked, free = status_of(output), status_of(probe(tmp_path, action, lock=""))
+    for name in ("file size", "core file size", "locked memory", "msgqueue size", "processes"):
+        assert seen[f"Max {name}"] == ["0", "0"], name
+    locked, free = status_of(output), status_of(probe(tmp_path, action, before, lock=""))
     assert locked["NoNewPrivs"] == "1"
     assert locked["Seccomp"] == "2"
     # A runner may already have a filter of its own, so count them.
     assert int(locked["Seccomp_filters"]) == int(free["Seccomp_filters"]) + 1
 
 
-def test_its_proc_files_belong_to_root(tmp_path: Path) -> None:
-    """The visible effect of being non-dumpable: the same uid cannot open them."""
-    action = "print(os.stat('/proc/self/mem').st_uid)"
+@pytest.mark.parametrize("limits", ["0, 1 << 30", "-1, 1 << 30", "5, 0", "5, -1"])
+def test_a_limit_that_means_no_limit_is_refused(tmp_path: Path, limits: str) -> None:
+    with pytest.raises(AssertionError, match="SandboxError: limits must be positive"):
+        probe(tmp_path, "pass", lock=f"lock_down({limits})")
+
+
+@pytest.mark.parametrize("locked", [True, False])
+def test_the_same_user_cannot_look_into_it(locked: bool) -> None:
     if os.getuid() == 0:
-        pytest.skip("root owns the file either way")
-    assert probe(tmp_path, action).splitlines()[0] == "0"
-    assert probe(tmp_path, action, lock="").splitlines()[0] == str(os.getuid())
+        pytest.skip("root may look anyway")
+    code = "import sys\nfrom packetlab_engine.sandbox import lock_down\n"
+    code += f"{LOCK if locked else ''}\nprint('ready', flush=True)\nsys.stdin.read()\n"
+    with subprocess.Popen(  # noqa: S603
+        [sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as child:
+        assert child.stdout
+        assert child.stdout.readline() == "ready\n"
+        try:
+            for name in ("environ", "mem"):
+                path = Path(f"/proc/{child.pid}/{name}")
+                if locked:
+                    with pytest.raises(PermissionError):
+                        path.open("rb")
+                else:
+                    path.open("rb").close()
+        finally:
+            child.kill()
 
 
 def verdict(program: bytes, arch: int, number: int, arguments: tuple[int, ...] = ()) -> int:
@@ -201,27 +233,19 @@ def test_filter_program(name: str) -> None:
     arch = sandbox.ARCHES[name]
     program = sandbox.build_filter(arch)
     deny = sandbox.RET_ERRNO | errno.EPERM
-    special = {arch.fcntl, *(number for number, _ in arch.open_calls.values())}
     for number in range(600):
         for other in sandbox.ARCHES.values():
             if other is not arch:
                 assert verdict(program, other.audit_id, number) == sandbox.RET_KILL_PROCESS
-        if number not in special:
-            allowed = number in arch.allowed.values()
-            expected = sandbox.RET_ALLOW if allowed else deny
-            assert verdict(program, arch.audit_id, number) == expected
+        allowed = {*arch.allowed.values(), *arch.memory_calls.values()}
+        expected = sandbox.RET_ALLOW if number in allowed else deny
+        assert verdict(program, arch.audit_id, number) == expected
         # The x32 interface sets this bit and shares the audit id of x86_64.
         assert verdict(program, arch.audit_id, number | 0x40000000) == deny
-    for command in range(1100):
-        expected = sandbox.RET_ALLOW if command in sandbox.FCNTL_COMMANDS else deny
-        assert verdict(program, arch.audit_id, arch.fcntl, (3, command)) == expected
-    for number, index in arch.open_calls.values():
-        for flags in (os.O_RDONLY, os.O_CLOEXEC, os.O_DIRECTORY):
-            call = (0,) * index + (flags,)
-            assert verdict(program, arch.audit_id, number, call) == sandbox.RET_ALLOW
-        for flags in (os.O_WRONLY, os.O_RDWR, os.O_CREAT, os.O_TRUNC, os.O_APPEND):
-            call = (0,) * index + (flags,)
-            assert verdict(program, arch.audit_id, number, call) == deny
+    for number in arch.memory_calls.values():
+        for protection in range(8):
+            expected = deny if protection & 4 else sandbox.RET_ALLOW
+            assert verdict(program, arch.audit_id, number, (0, 4096, protection)) == expected
 
 
 KILL, DENY, ALLOW = 0x80000000, 0x00050001, 0x7FFF0000
@@ -233,19 +257,19 @@ KILL, DENY, ALLOW = 0x80000000, 0x00050001, 0x7FFF0000
         ("x86_64", 0xC000003E, 0, (3,), ALLOW),  # read
         ("x86_64", 0xC000003E, 41, (2, 1), DENY),  # socket
         ("x86_64", 0xC000003E, 62, (1, 0), DENY),  # kill
-        ("x86_64", 0xC000003E, 257, (0, 0, 0o2000000), ALLOW),  # openat, O_CLOEXEC
-        ("x86_64", 0xC000003E, 257, (0, 0, 0o101), DENY),  # openat, O_CREAT | O_WRONLY
-        ("x86_64", 0xC000003E, 72, (3, 3), ALLOW),  # fcntl, F_GETFL
-        ("x86_64", 0xC000003E, 72, (3, 8), DENY),  # fcntl, F_SETOWN
-        ("x86_64", 0xC000003E, 72, (3, 1 << 32 | 8), DENY),  # the kernel drops the high half
-        ("x86_64", 0xC000003E, 72, (3, 1 << 32 | 3), ALLOW),
+        ("x86_64", 0xC000003E, 257, (0, 0, 0), DENY),  # openat, O_RDONLY
+        ("x86_64", 0xC000003E, 72, (3, 3), DENY),  # fcntl, F_GETFL
+        ("x86_64", 0xC000003E, 9, (0, 4096, 3), ALLOW),  # mmap, read and write
+        ("x86_64", 0xC000003E, 9, (0, 4096, 5), DENY),  # mmap, read and execute
+        ("x86_64", 0xC000003E, 10, (0, 4096, 1), ALLOW),  # mprotect, read
+        ("x86_64", 0xC000003E, 10, (0, 4096, 1 << 32 | 4), DENY),  # mprotect, execute
         ("x86_64", 0x40000003, 3, (), KILL),  # i386
         ("aarch64", 0xC00000B7, 63, (3,), ALLOW),  # read
         ("aarch64", 0xC00000B7, 198, (2, 1), DENY),  # socket
         ("aarch64", 0xC00000B7, 129, (1, 0), DENY),  # kill
-        ("aarch64", 0xC00000B7, 56, (0, 0, 0o101), DENY),  # openat, O_CREAT | O_WRONLY
-        ("aarch64", 0xC00000B7, 25, (3, 1030), ALLOW),  # fcntl, F_DUPFD_CLOEXEC
-        ("aarch64", 0xC00000B7, 25, (3, 1 << 32 | 8), DENY),  # fcntl, F_SETOWN
+        ("aarch64", 0xC00000B7, 56, (0, 0, 0), DENY),  # openat, O_RDONLY
+        ("aarch64", 0xC00000B7, 222, (0, 4096, 3), ALLOW),  # mmap, read and write
+        ("aarch64", 0xC00000B7, 226, (0, 4096, 5), DENY),  # mprotect, read and execute
         ("aarch64", 0x40000028, 3, (), KILL),  # 32-bit arm
     ],
 )
@@ -287,3 +311,43 @@ def test_refuses_to_lock_down_while_threads_run(tmp_path: Path) -> None:
 def test_memory_limit_is_enforced(tmp_path: Path) -> None:
     script = "\n    ".join(["try:", "    bytearray(2 << 30)", "except MemoryError:"])
     assert probe(tmp_path, script + "\n        raise PermissionError(errno.EPERM, '')") == "denied"
+
+
+def test_the_engine_gives_the_same_results_inside(tmp_path: Path) -> None:
+    """Every scenario in one locked process. A missing import or system call would show."""
+    script = """
+import hashlib, io, json, sys
+from pathlib import Path
+from packetlab_engine import job  # the imports of the real job, and nothing else
+from packetlab_engine.sandbox import lock_down
+# In memory, because a job may hold only 32 descriptors.
+captures = [io.BytesIO(path.read_bytes()) for path in sorted(Path(sys.argv[1]).iterdir())]
+if sys.argv[2] == "locked":
+    lock_down(50, 1 << 30)
+for stream in captures:
+    try:
+        text = json.dumps(job.analyze(stream).to_dict())
+    except job.CaptureError as exc:
+        text = exc.code
+    print(hashlib.sha256(text.encode()).hexdigest())
+"""
+    for name, item in SCENARIOS.items():
+        capture = generate(item, instance_seed("dev", name, 0))
+        capture.write_pcap(tmp_path / f"{name}.pcap", nano=item.nano)
+        capture.write_pcapng(tmp_path / f"{name}.pcapng")
+    (tmp_path / "broken").write_bytes(b"not a capture at all, sorry")
+    runs = [
+        subprocess.run(  # noqa: S603
+            [sys.executable, "-I", "-c", script, str(tmp_path), mode],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        for mode in ("locked", "free")
+    ]
+    assert [run.stderr for run in runs if run.returncode] == []
+    locked, free = (run.stdout.splitlines() for run in runs)
+    assert len(locked) == 2 * len(SCENARIOS) + 1
+    assert len(set(locked)) > len(SCENARIOS) / 2
+    assert locked == free
