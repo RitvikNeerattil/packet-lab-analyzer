@@ -61,6 +61,10 @@ and a placeholder README), which had to exist before a pull request could.
 | 41 | 2026-12-29 | Worst-case memory test (PR 12) | Claude | Prove that full state tables fit the 1 GB limit | Reported a peak of 551 MB on CI as the worst case. |
 | 42 | 2026-12-29 | Review of PR 12 | Gemini | Check every table's fill level and look for a worse capture | Changes requested, 3 blocking. Claude's capture left several tables empty because its resets were discarded early, and the test could not tell. Gemini built a capture that needed 915 MB. |
 | 43 | 2026-12-29 | Fixes for PR 12 | Claude | Address the review | Rebuilt the capture along Gemini's lines and reproduced the problem (905 MB). Two limits lowered, the most severe findings are kept when capped, and the test now checks the fill level of 16 tables. New worst case on the development machine: 691 MB. |
+| 44 | 2026-12-29 | Re-review of PR 12 | Gemini | Check the fixes and try to beat the new worst case | Not done: Gemini reached its usage quota partway and reported nothing. To be repeated after the reset. |
+| 45 | 2026-12-29 | Security review of PR 4, second request | GPT | Same brief as before: look for ways out of the sandbox | Declined. GPT confirmed that CI passed and the Linux tests ran, but would not investigate escapes and gave no verdict. PR 4 stays unreviewed. |
+| 46 | 2026-12-29 | Correctness review of PR 4 | GPT | Ordinary review of the module against its written design, without adversarial testing | Sent. The adversarial part is planned for Gemini. |
+| 47 | 2026-12-29 | Backend ticket 1: API, storage, queue | GPT | Implement SPEC section 8 with Postgres, Redis and hostile upload handling | Sent. |
 
 ## Disagreements
 
