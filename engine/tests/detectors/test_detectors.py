@@ -19,6 +19,7 @@ from packetlab_engine.model import (
     Finding,
     Limits,
     Packet,
+    Severity,
     SnmpTrap,
     Tcp,
     VlanTag,
@@ -446,6 +447,16 @@ def test_limits_keep_existing() -> None:
     assert f.count == 2 and d.warnings == {"DETECTOR_INCOMPLETE:snmp_trap"}
     d = SNMP(Limits(max_findings_per_detector=1))
     assert len(run(d, [trap(), trap("unknown")])) == 1 and d.warnings
+    for cap in (1, 2, 3, 7):
+        d = SNMP(Limits(max_findings_per_detector=cap))
+        names = ["coldStart", "linkUp", "linkDown", "a", "b", "authenticationFailure"]
+        found = run(d, [trap(name) for name in names])
+        everything = sorted(
+            run(SNMP(Limits()), [trap(name) for name in names]),
+            key=lambda f: (list(Severity).index(f.severity), f.key),
+        )
+        assert {f.key for f in found} == {f.key for f in everything[:cap]}
+        assert bool(d.warnings) == (cap < len(names))
     a = ARP(Limits(max_window_events=4))
     assert not run(a, [arp()] * 5)
     assert a.warnings == {"DETECTOR_INCOMPLETE:arp_gratuitous"}

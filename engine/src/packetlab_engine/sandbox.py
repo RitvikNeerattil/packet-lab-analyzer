@@ -38,7 +38,7 @@ OFFSET_ARGS = 16
 
 # Reading and copying descriptors and their flags, as the interpreter does. The other
 # commands stay out: F_SETOWN, for one, directs signals at another process.
-FCNTL_COMMANDS = (0, 1, 2, 3, 1030)  # DUPFD, GETFD, SETFD, GETFL, DUPFD_CLOEXEC
+FCNTL_COMMANDS = (1, 2, 3, 1030)  # GETFD, SETFD, GETFL, DUPFD_CLOEXEC
 
 WRITE_FLAGS = 0o1 | 0o2 | 0o100 | 0o1000 | 0o2000  # WRONLY, RDWR, CREAT, TRUNC, APPEND
 
