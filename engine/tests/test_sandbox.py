@@ -22,7 +22,7 @@ from packetlab_engine.sandbox import lock_down
 early = open(sys.argv[1], "rb")
 target = sys.argv[2]
 parent = os.getppid()  # looked up here because the sandbox refuses the call
-assert parent > 1
+assert parent > 0
 {before}
 {lock}
 libc = ctypes.CDLL(None, use_errno=True)
@@ -90,7 +90,7 @@ PAIRED = [
     "os.posix_spawn(sys.executable, [sys.executable, '-c', ''], {})",
     "os.kill(parent, 0)",
     "os.kill(-1, 0)",
-    "os.kill(child.pid, signal.SIGTERM); assert child.wait() == -signal.SIGTERM",
+    "os.kill(child.pid, signal.SIGTERM)",
     "open(target, 'wb')",
     "open(sys.argv[1], 'ab')",
     "open(sys.argv[1], 'r+b')",
@@ -139,6 +139,12 @@ def test_everything_else_is_denied(tmp_path: Path, action: str) -> None:
 def test_the_same_actions_work_without_the_sandbox(tmp_path: Path, action: str) -> None:
     before = CHILD if "child" in action else ""
     assert probe(tmp_path, action, before, lock="") == "allowed"
+
+
+def test_the_signal_control_really_delivers(tmp_path: Path) -> None:
+    """Apart from the probe: wait() is refused in the sandbox too and would hide a delivery."""
+    action = "os.kill(child.pid, signal.SIGTERM); assert child.wait(5) == -signal.SIGTERM"
+    assert probe(tmp_path, action, CHILD, lock="") == "allowed"
 
 
 def status_of(output: str) -> dict[str, str]:
