@@ -160,6 +160,8 @@ def apply_rlimits(cpu_seconds: int, address_space_bytes: int) -> None:
     """Set hard limits, so the process cannot raise them again."""
     if cpu_seconds <= 0 or address_space_bytes <= 0:  # -1 would mean "no limit"
         raise SandboxError("limits must be positive")
+    # At the hard CPU limit the kernel sends SIGKILL, which looks like running out of memory.
+    # One second earlier the soft limit sends SIGXCPU, which says what happened.
     for kind, value in (
         (resource.RLIMIT_CPU, cpu_seconds),
         (resource.RLIMIT_AS, address_space_bytes),
@@ -171,7 +173,8 @@ def apply_rlimits(cpu_seconds: int, address_space_bytes: int) -> None:
         (resource.RLIMIT_MSGQUEUE, 0),
     ):
         try:
-            resource.setrlimit(kind, (value, value))
+            hard = value + 1 if kind == resource.RLIMIT_CPU else value
+            resource.setrlimit(kind, (value, hard))
         except (OSError, ValueError) as exc:
             raise SandboxError(f"setrlimit({kind}) failed") from exc
 
@@ -181,7 +184,11 @@ def install_filter() -> None:
     arch = ARCHES.get(platform.machine())
     if arch is None:
         raise SandboxError(f"no syscall allowlist for {platform.machine()}")
-    if threading.active_count() != 1 or len(os.listdir("/proc/self/task")) != 1:  # noqa: PTH208
+    try:
+        threads = len(os.listdir("/proc/self/task"))  # noqa: PTH208
+    except OSError as exc:
+        raise SandboxError("cannot count the threads") from exc
+    if threading.active_count() != 1 or threads != 1:
         raise SandboxError("the filter covers one thread, but others are running")
     code = build_filter(arch)
     program = _Program(len(code) // 8, code)

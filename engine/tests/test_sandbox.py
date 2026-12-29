@@ -167,7 +167,7 @@ def test_limits_and_flags_are_really_set(tmp_path: Path) -> None:
     lock = "lock_down(cpu_seconds=7, address_space_bytes=1 << 29)"
     output = probe(tmp_path, action, before, lock)
     seen = {line[:25].strip(): line[25:].split()[:2] for line in output.splitlines()}
-    assert seen["Max cpu time"] == ["7", "7"]
+    assert seen["Max cpu time"] == ["7", "8"]
     assert seen["Max address space"] == [str(1 << 29)] * 2
     assert seen["Max open files"] == ["32", "32"]
     for name in ("file size", "core file size", "locked memory", "msgqueue size", "processes"):

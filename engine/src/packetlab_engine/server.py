@@ -3,10 +3,12 @@
     python -m packetlab_engine.server /run/parser/parser.sock
 
 A client connects, sends one byte with one file descriptor attached, and reads JSON
-lines. The lines of the job are relayed untouched, so the client must treat them as
-hostile. The last line is always written by this process:
+lines. It must send nothing else and keep both directions open: anything that can be read
+from it after that counts as a hang-up and stops the job. The lines of the job are relayed
+untouched, so the client must treat them as hostile. The last line is always written by
+this process:
 
-    {"event":"end","code":null}            the job ended by itself, without an error
+    {"event":"end","code":null}            the job wrote its own result or error
     {"event":"end","code":"PARSE_TIMEOUT"}  anything else
 
 A job could write an `end` line too, but not the last one. After every job all other
@@ -29,6 +31,7 @@ from .sandbox import make_undumpable
 
 CAPTURE_FD = 3
 OUTPUT_FD = 4
+REPORTED = 3  # exit status of a job that wrote its own error line
 CHUNK = 65_536
 HANDSHAKE_SECONDS = 5.0
 EXIT_GRACE_SECONDS = 1.0
@@ -38,7 +41,7 @@ SWEEP_SECONDS = 5.0
 @dataclass(frozen=True, slots=True)
 class Config:
     wall_seconds: float = 120
-    cpu_seconds: int = 110
+    cpu_seconds: int = 120
     memory_bytes: int = 1 << 30
     max_packets: int = 1_000_000
     max_capture_bytes: int = 52_428_800
@@ -101,8 +104,10 @@ def receive_capture(conn: socket.socket, max_bytes: int) -> int | None:
 def start_job(capture: int, output: int, config: Config) -> int:
     """Start a new program image that holds these two descriptors and no environment."""
     # Move both out of the way first: dup2 onto 3 must not overwrite the other one.
-    high = [fcntl.fcntl(fd, fcntl.F_DUPFD_CLOEXEC, 10) for fd in (capture, output)]
+    high: list[int] = []
     try:
+        high.append(fcntl.fcntl(capture, fcntl.F_DUPFD_CLOEXEC, 10))
+        high.append(fcntl.fcntl(output, fcntl.F_DUPFD_CLOEXEC, 10))
         return os.posix_spawn(
             sys.executable,
             [
@@ -164,12 +169,10 @@ def exit_code(pid: int) -> str | None:
             return "INTERNAL_ERROR"
         time.sleep(0.005)
     if os.WIFSIGNALED(status):
-        # Nobody here sent a signal yet, so SIGKILL is the kernel: CPU or memory limit.
-        return {signal.SIGXCPU: "PARSE_TIMEOUT", signal.SIGKILL: "PARSER_OOM"}.get(
-            signal.Signals(os.WTERMSIG(status)), "INTERNAL_ERROR"
-        )
-    # Exit status 1 means that the job has already sent its own error line.
-    return None if os.WEXITSTATUS(status) in {0, 1} else "INTERNAL_ERROR"
+        # Nobody here sent a signal yet, so SIGKILL is the kernel running out of memory.
+        codes: dict[int, str] = {signal.SIGXCPU: "PARSE_TIMEOUT", signal.SIGKILL: "PARSER_OOM"}
+        return codes.get(os.WTERMSIG(status), "INTERNAL_ERROR")
+    return None if os.WEXITSTATUS(status) in {0, REPORTED} else "INTERNAL_ERROR"
 
 
 def sweep() -> None:
@@ -188,7 +191,10 @@ def sweep() -> None:
             while os.waitpid(-1, os.WNOHANG)[0]:
                 pass
         except ChildProcessError:
-            others = [p.name for p in Path("/proc").iterdir() if p.name.isdigit()]
+            try:
+                others = [p.name for p in Path("/proc").iterdir() if p.name.isdigit()]
+            except OSError as exc:
+                raise CleanupError("cannot list processes") from exc
             if others == ["1"]:
                 return
         if time.monotonic() > give_up:
@@ -196,22 +202,32 @@ def sweep() -> None:
         time.sleep(0.005)
 
 
+def launch(capture: int, config: Config) -> tuple[int, int]:
+    """Start a job and return its pid and output. Closes `capture` in any case."""
+    try:
+        source, sink = os.pipe()
+        try:
+            return start_job(capture, sink, config), source
+        except BaseException:
+            os.close(source)
+            raise
+        finally:
+            os.close(sink)
+    finally:
+        os.close(capture)
+
+
 def handle(conn: socket.socket, config: Config) -> None:
     capture = receive_capture(conn, config.max_capture_bytes)
     if capture is None:
         return
-    source, sink = os.pipe()
     try:
         deadline = time.monotonic() + config.wall_seconds
+        pid, source = launch(capture, config)
         try:
-            pid = start_job(capture, sink, config)
+            code = relay(conn, source, deadline, config.max_output_bytes) or exit_code(pid)
         finally:
-            os.close(capture)
-            os.close(sink)
-        try:
-            code = relay(conn, source, deadline, config.max_output_bytes)
-            code = code or exit_code(pid)
-        finally:
+            os.close(source)
             sweep()
         # A killed job can leave half a line behind. An empty line is harmless.
         conn.settimeout(HANDSHAKE_SECONDS)
@@ -219,8 +235,6 @@ def handle(conn: socket.socket, config: Config) -> None:
     except OSError as exc:
         # The client went away, or the job could not start. Contains no capture data.
         print(f"job abandoned: {type(exc).__name__}", file=sys.stderr, flush=True)
-    finally:
-        os.close(source)
 
 
 def serve(path: str, config: Config) -> None:
