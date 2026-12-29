@@ -17,7 +17,7 @@ from packetlab_engine.sandbox import lock_down
 early = open(sys.argv[1], "rb")
 target = sys.argv[2]
 {before}
-lock_down(cpu_seconds=5, address_space_bytes=1 << 30)
+{lock}
 libc = ctypes.CDLL(None, use_errno=True)
 def raw(result):
     if result == -1:
@@ -31,14 +31,17 @@ else:
 """
 
 
-def probe(tmp_path: Path, action: str, before: str = "") -> str:
+LOCK = "lock_down(cpu_seconds=5, address_space_bytes=1 << 30)"
+
+
+def probe(tmp_path: Path, action: str, before: str = "", lock: str = LOCK) -> str:
     source = tmp_path / "readable.bin"
     source.write_bytes(b"capture bytes")
     done = subprocess.run(  # noqa: S603
         [
             sys.executable,
             "-c",
-            SETUP.format(action=action, before=before),
+            SETUP.format(action=action, before=before, lock=lock),
             str(source),
             str(tmp_path / "new"),
         ],
@@ -48,7 +51,8 @@ def probe(tmp_path: Path, action: str, before: str = "") -> str:
         check=False,
     )
     assert done.returncode == 0, done.stderr
-    assert not (tmp_path / "new").exists()
+    if lock:
+        assert not (tmp_path / "new").exists()
     return done.stdout.strip()
 
 
@@ -123,3 +127,24 @@ def test_refuses_to_lock_down_while_threads_run(tmp_path: Path) -> None:
 def test_memory_limit_is_enforced(tmp_path: Path) -> None:
     script = "\n    ".join(["try:", "    bytearray(2 << 30)", "except MemoryError:"])
     assert probe(tmp_path, script + "\n        raise PermissionError") == "denied"
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        "socket.socket(socket.AF_UNIX)",
+        "socket.socketpair()",
+        "os.kill(os.getppid(), 0)",
+        "os.posix_spawn(sys.executable, [sys.executable, '-c', ''], {})",
+        "open(target, 'wb')",
+        "open(sys.argv[1], 'r+b')",
+        "os.mkdir(target)",
+        "os.rename(sys.argv[1], target)",
+        "os.memfd_create('x')",
+        "os.pidfd_open(os.getppid())",
+        "raw(libc.prctl(4, 1, 0, 0, 0))",
+    ],
+)
+def test_control_same_actions_work_without_the_sandbox(tmp_path: Path, action: str) -> None:
+    """Shows that a denial above comes from the sandbox and not from the test setup."""
+    assert probe(tmp_path, action, lock="") == "allowed"
