@@ -4,7 +4,7 @@
   "scripts": {
     "test": "vitest run tests/logic.test.ts",
     "build": "tsc --noEmit && vite build",
-    "lint": "eslint src tests *.ts",
+    "lint": "eslint . && prettier --check .",
     "typecheck": "tsc --noEmit",
     "e2e": "playwright test",
     "dev": "vite"
