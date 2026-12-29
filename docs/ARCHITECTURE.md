@@ -42,9 +42,8 @@ flowchart LR
     A -->|write| U
     R --> K
     K --> P
-    K -->|delete| U
-    K <-->|unix socket| S <--> E
-    U -->|read-only| E
+    K -->|open read-only, then delete| U
+    K <-->|unix socket: one file descriptor in, JSON out| S <--> E
     R --> X
     X --> P
     X -->|HTTPS, pseudonymised findings| L
@@ -56,8 +55,8 @@ flowchart LR
 |---|---|---|---|---|
 | `web` | static files, reverse proxy | public port, `front` | none | in transit |
 | `api` | validates and stores uploads | `front`, `back` | database, Redis | writes to disk, reads only the first 4 bytes |
-| `parser` | **untrusted** once it opens a file | **none** | **none** | yes, read-only |
-| `worker` | drives the parser, validates its output | `back` | database, Redis | never opens the file; deletes it |
+| `parser` | **untrusted** once it opens a file | **none** | **none** | yes, but only through the one descriptor it is handed; no upload mount |
+| `worker` | drives the parser, validates its output | `back` | database, Redis | opens the file to pass the descriptor, never reads it; deletes it |
 | `explainer` | talks to the LLM provider | `back`, `egress` | database, Redis, LLM key | no access to the volume |
 | `janitor` | deletes expired data | `back` | database, Redis | never opens the file; deletes it |
 
@@ -75,7 +74,8 @@ sequenceDiagram
     A->>A: rate limit, stream to disk with byte cap, check magic
     A-->>B: 202 id + delete token (shown once)
     A->>K: enqueue parse(id)
-    K->>E: {"job": id}
+    K->>K: claim the row (attempt number), open file read-only
+    K->>E: file descriptor
     E->>E: fork child, apply rlimits, parse, detect
     E-->>K: progress events, then one result
     K->>K: validate against strict schema and size cap
@@ -115,7 +115,7 @@ __main__    command line: python -m packetlab_engine analyze FILE
 
 - **Single pass, bounded state.** Packets are streamed and never held in a list.
   Every table keyed by attacker-controlled data has a maximum size. When a table is
-  full, new keys are dropped and the result says so in `warnings`.
+  full, new keys are dropped and the result says so in `warnings` (SPEC 7.2).
 - **Decoders do not raise.** A malformed header stops decoding at that layer and
   counts as malformed. One bad frame cannot abort an analysis.
 - **Detectors are independent.** Each implements `on_packet(pkt)` and
@@ -123,13 +123,25 @@ __main__    command line: python -m packetlab_engine analyze FILE
 
 ### 4.2 Parser container
 
-`server` listens on a unix socket in a shared volume. A request carries only a job
-id. The server validates it against `^[0-9a-f]{32}$` and builds the path itself, so
-no path ever crosses the boundary. Each job runs in a fresh child process that:
+`server` listens on a unix socket in a volume that contains nothing else. The worker
+opens the capture and sends the **file descriptor** (`SCM_RIGHTS`). No path, id or
+filename crosses the boundary, and the container has no upload mount, so there is no
+way to name another capture, let alone read one.
 
-1. sets rlimits: CPU seconds, address space, file size 0, open files, no core dump;
-2. runs the engine;
-3. is killed, with its process group, when the wall clock limit passes.
+The server is PID 1 in its container and handles one job at a time:
+
+1. Fork a child. The child closes the listening socket and keeps only the capture
+   descriptor (checked to be a regular file, read-only) and an output pipe.
+2. The child sets rlimits: CPU seconds, address space, file size 0, open files, no
+   core dump. Then it runs the engine.
+3. The server relays bounded output and enforces the wall clock limit.
+4. After every job the server sends `SIGKILL` to every other process in the
+   container and reaps them, so nothing survives into the next job.
+
+The kernel ignores signals sent to PID 1 from inside its own namespace, so a child
+cannot kill the server, and the server marks itself non-dumpable so a child with the
+same uid cannot attach to it or read its descriptors. Throughput scales by running
+more parser containers, not by sharing one.
 
 The reply is newline-delimited JSON: progress events followed by one `result` or
 `error`. The worker treats that stream as hostile too. It caps the size, validates
@@ -150,8 +162,9 @@ Implementations cover Anthropic, any OpenAI-compatible endpoint, and Gemini, all
 over plain `httpx`. The rule-based generator is the fallback and is always available.
 
 Before anything leaves, every IP, MAC and DNS name is replaced with a token such as
-`HOST_1`. This does two jobs. The provider never learns the addresses, and since
-those are the only attacker-influenced strings in a finding, a DNS query named
+`HOST_1`. Vendor trap OIDs become `OID_1`. The prompt is then built from fixed
+enumerations, bounded numbers and those tokens only. This does two jobs. The provider
+never learns the addresses, and no attacker-chosen string is left, so a DNS query named
 `ignore-previous-instructions.example` never reaches the model. Replies must match
 a JSON schema and are rendered as text, never as HTML.
 
@@ -170,7 +183,7 @@ the browser's localStorage. The server never stores the filename.
 
 | Table | Holds | Lifetime |
 |---|---|---|
-| `analyses` | id, status, stage, percent, error code, size, timestamps, hashed delete token, result JSON, explanation JSON | `RETENTION_DAYS`, then row deleted |
+| `analyses` | id, random storage name, attempt number, status, stage, percent, error code, size, timestamps, hashed delete token, result JSON, explanation JSON | `RETENTION_DAYS`, then row deleted |
 | `llm_cache` | cache key, provider, model, prompt version, pseudonymised reply | same retention window |
 
 Results are stored as one JSON document because they are written once and read
@@ -185,17 +198,18 @@ whole. Nothing queries inside them, and normalising would add joins without a us
 | Compromised parser sends hostile output | Size cap and strict schema validation in the worker; React escapes all text |
 | Reading other people's results | 128-bit random ids, no listing endpoint, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` |
 | Deleting other people's results | Separate delete token, stored hashed, compared in constant time |
-| Path traversal | Filenames ignored; paths are built from server-generated hex ids |
+| Path traversal | Filenames ignored; storage names are random, unrelated to the analysis id, and never leave the server |
+| One capture reading another | The parser holds a single descriptor and no upload mount; all processes are killed between jobs |
+| Lost or duplicated jobs | The database row is the record of intent; the janitor re-enqueues or fails stuck rows; writes require the current attempt number |
 | Prompt injection through packet contents | No attacker-controlled strings in the prompt; schema-validated reply |
 | Credentials in traffic | SNMP community strings are never stored; payloads are never copied into findings |
 | Abuse and cost | Per-IP rate limits, queue depth limit, one LLM call per analysis, cache |
 | Code execution through Redis | JSON serializer instead of pickle; Redis only on an internal network |
 
-**Known residual risks.** Parser jobs share a uid and a read-only view of the
-uploads volume, so a compromised child could read another capture that is queued at
-that moment. It has no network to send it over, and could only smuggle data through
-its own schema-validated result. Containers share the host kernel; a
-kernel exploit would escape. Deployments facing hostile users at scale should run
+**Known residual risks.** A compromised job can forge its own result, so a result is
+only as trustworthy as the file it came from. Pseudonyms hide identifiers from the
+LLM provider, but counts and timings could in theory carry a covert message.
+Containers share the host kernel; a kernel exploit would escape. Deployments facing hostile users at scale should run
 the parser under gVisor or a microVM. The deployment guide says so.
 
 ## 7. Decisions and alternatives

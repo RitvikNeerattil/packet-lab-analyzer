@@ -26,6 +26,8 @@ and a placeholder README), which had to exist before a pull request could.
 | 6 | 2026-12-29 | Fixes for PR 1 | Claude | Address the review | Fixed three in code. The missing docs arrive with the M0 docs pull request. Sent back to GPT for re-review. |
 | 7 | 2026-12-29 | Re-review of PR 1 | GPT | Confirm each fix and CI on the new head | Approved. Merged by Claude. |
 | 8 | 2026-12-29 | Architecture review of the spec | Claude | Read the draft against ARCHITECTURE.md and look for rules two engineers could read differently | Seven amendments, listed with reasons in SPEC.md section 13. |
+| 9 | 2026-12-29 | Review of PR 2, spec and architecture | GPT | Find rules two engineers could implement differently, contradictions, and weak points in the sandbox | Changes requested: 12 blocking, 3 non-blocking. Included a real isolation gap: a compromised parser job could read other queued uploads. |
+| 10 | 2026-12-29 | Revision after the review | Claude | Fold the findings into SPEC, ARCHITECTURE and AGENTS.md | 12 points accepted as proposed or nearly so, 3 resolved differently (below). The first push was incomplete: an edit script failed partway and the commit still went out with only SPEC.md changed. A re-review had already started on it and was cancelled. Corrected in the next commit. |
 
 ## Disagreements
 
@@ -33,3 +35,6 @@ and a placeholder README), which had to exist before a pull request could.
 |---|---|---|---|
 | 2026-12-29 | Gemini (spec), Claude (architecture) | The draft had the API check the parser socket and return filenames, and kept the raw capture until the job finished, including the LLM step. Claude's architecture gives the API no path to the parser, stores no filenames, and deletes the capture when parsing ends. | Architecture kept. Spec amended. |
 | 2026-12-29 | Gemini (spec), Claude (architecture) | The draft cleared a DNS timeout only when a retry reused the same transaction id. Claude argued that resolvers usually retry with a new id, so lookups that succeeded would be reported as failures. | Rule changed: any answered retry within 10 seconds clears it. |
+| 2026-12-29 | GPT (review), Claude (architecture) | How to stop one parser job reading another's capture. GPT proposed per-job namespaces and cgroups. Claude objected that creating them needs privileges the container should not have. | GPT's finding accepted, different fix: the parser loses its upload mount and receives one file descriptor. |
+| 2026-12-29 | GPT (review), Claude (architecture) | What to do when a detector's table fills. GPT: discard all its output. Claude: counted events did happen. | Only findings that depend on something being absent are discarded. |
+| 2026-12-29 | GPT (review), Claude (architecture) | Whether DELETE should wait for a running parse. | It returns at once. The row and file are gone, and the late result is discarded. |

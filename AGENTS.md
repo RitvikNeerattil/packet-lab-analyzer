@@ -9,7 +9,9 @@ guessing silently.
 - Stay inside your ticket. Do not refactor code you were not asked to touch.
 - Never open, commit, or copy a real capture. Test data uses only 192.0.2.0/24,
   198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32, MACs 00:00:5E:00:53:00-FF, and
-  names under example.com, .example or .test.
+  names under example.com, example.net, example.org, .example or .test. The few
+  protocol-required exceptions (such as 0.0.0.0 in ARP probes) are listed in
+  `docs/SPEC.md` section 11 and belong in dedicated fixtures.
 - Never commit secrets, `.env` files, or your own scratch files.
 - Capture bytes are hostile. Bound every loop, table and string that depends on them.
 - Never log payloads, SNMP community strings, or delete tokens.
