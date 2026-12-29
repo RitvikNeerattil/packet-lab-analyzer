@@ -44,7 +44,12 @@ class Admission:
         self.redis = Redis.from_url(
             settings.redis_url.get_secret_value(), socket_connect_timeout=2, socket_timeout=2
         )
-        self.queue = Queue("parse", connection=self.redis, serializer=JSONSerializer)
+        self.queue = Queue(
+            "parse",
+            default_timeout=settings.parse_budget + 30,
+            connection=self.redis,
+            serializer=JSONSerializer,
+        )
 
     def check(self, ip: str) -> None:
         retry = self.redis.eval(RATE_SCRIPT, 1, "uploads:" + ip, self.settings.rate_limit_uploads)

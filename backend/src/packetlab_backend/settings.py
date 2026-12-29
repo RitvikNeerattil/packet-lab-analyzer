@@ -22,6 +22,11 @@ class Settings(BaseSettings):
     demo_dir: Path
     max_upload_bytes: PositiveInt = 52428800
     upload_timeout_seconds: PositiveInt = 300
+    parser_socket: Path = Path("/run/parser/parser.sock")
+    parse_timeout_seconds: PositiveInt = 120
+    janitor_interval_seconds: PositiveInt = 60
+    llm_timeout_seconds: float = Field(default=120, gt=0, le=600)
+
     max_packets: PositiveInt = 1000000
     retention_days: PositiveInt = Field(default=7, le=36500)
     rate_limit_uploads: PositiveInt = 10
@@ -29,6 +34,16 @@ class Settings(BaseSettings):
     access_key: SecretStr = Field(default=SecretStr(""), repr=False)
     trusted_proxy: IPv4Network | IPv6Network | None = None
     llm_enabled: bool = False
+
+    @property
+    def parse_budget(self) -> int:
+        # One busy parser ahead of us, then our own parse and supervisor cleanup.
+        return 2 * self.parse_timeout_seconds + 15
+
+    @property
+    def explain_budget(self) -> int:
+        # Allow one provider retry and time to commit the answer.
+        return int(2 * self.llm_timeout_seconds) + 30
 
     @field_validator("database_url", "redis_url")
     @classmethod
