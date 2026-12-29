@@ -63,7 +63,16 @@ class Server:
             text=True,
         )
         assert self.process.stderr
-        assert self.process.stderr.readline() == "parser ready\n"
+        first = self.process.stderr.readline()
+        if first != "parser ready\n":
+            pytest.fail(first + self.stop())
+
+    def stop(self) -> str:
+        """SIGKILL from outside: unshare ignores SIGTERM and so does a PID 1."""
+        # The bracket keeps the pattern from matching the command that carries it.
+        pattern = f"[/]{str(self.socket)[1:]}"
+        subprocess.run(["sudo", "-n", "pkill", "-KILL", "-f", pattern], check=False)  # noqa: S603, S607
+        return self.process.communicate(timeout=20)[1]
 
     def connect(self) -> socket.socket:
         client = socket.socket(socket.AF_UNIX)
@@ -100,8 +109,7 @@ def start(tmp_path: Path) -> Iterator[Start]:
 
     yield run
     for item in running:
-        item.process.terminate()
-        item.process.communicate(timeout=20)
+        item.stop()
 
 
 def end(code: str | None) -> dict[str, object]:
