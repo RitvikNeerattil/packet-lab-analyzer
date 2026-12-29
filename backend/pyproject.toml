@@ -1,0 +1,17 @@
+[project]
+name = "packetlab-backend"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.17", "sqlalchemy>=2.0,<3", "psycopg[binary]>=3.2",
+    "fastapi>=0.120", "uvicorn>=0.38", "multipart>=1.3,<2",
+    "redis>=6", "rq>=2.6", "pydantic-settings>=2.10",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project.scripts]
+migrate = "packetlab_backend.migrate:main"
+api = "packetlab_backend.api:main"
