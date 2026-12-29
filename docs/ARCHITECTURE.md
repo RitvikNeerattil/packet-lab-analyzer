@@ -1,0 +1,217 @@
+# Architecture
+
+This document explains how Packet Lab Analyzer is put together and why. Behaviour
+(detection rules, API contract, limits) lives in [SPEC.md](SPEC.md). Delivery order
+lives in [MILESTONES.md](MILESTONES.md).
+
+## 1. The problem that shapes the design
+
+The input is a binary file from a stranger, and parsing it is the product. Packet
+parsers have a long history of memory-safety and resource-exhaustion bugs, so the
+design starts from one assumption: **the parser will eventually be compromised or
+wedged by a crafted file.** The parts that hold credentials or can reach a network
+must therefore never touch capture bytes, and the part that touches capture bytes
+must hold nothing worth stealing.
+
+## 2. System overview
+
+```mermaid
+flowchart LR
+    B[Browser]
+    subgraph front [front network - internal]
+        W[web<br/>nginx + React build]
+        A[api<br/>FastAPI]
+    end
+    subgraph back [back network - internal, no egress]
+        R[(Redis<br/>queues, rate limits)]
+        P[(Postgres<br/>results, LLM cache)]
+        K[worker<br/>RQ queue: parse]
+        J[janitor<br/>retention sweep]
+        X[explainer<br/>RQ queue: explain]
+    end
+    subgraph isolated [no network at all]
+        E[parser<br/>engine + per-job child]
+    end
+    U[/uploads volume/]
+    S[/socket volume/]
+    L[LLM provider]
+
+    B -->|HTTP| W --> A
+    A --> R
+    A --> P
+    A -->|write| U
+    R --> K
+    K --> P
+    K -->|delete| U
+    K <-->|unix socket| S <--> E
+    U -->|read-only| E
+    R --> X
+    X --> P
+    X -->|HTTPS, pseudonymised findings| L
+    J --> P
+    J -->|delete| U
+```
+
+| Service | Trust | Network | Secrets | Sees capture bytes |
+|---|---|---|---|---|
+| `web` | static files, reverse proxy | public port, `front` | none | in transit |
+| `api` | validates and stores uploads | `front`, `back` | database, Redis | writes to disk, reads only the first 4 bytes |
+| `parser` | **untrusted** once it opens a file | **none** | **none** | yes, read-only |
+| `worker` | drives the parser, validates its output | `back` | database, Redis | never opens the file; deletes it |
+| `explainer` | talks to the LLM provider | `back`, `egress` | database, Redis, LLM key | no access to the volume |
+| `janitor` | deletes expired data | `back` | database, Redis | never opens the file; deletes it |
+
+## 3. Life of an upload
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as api
+    participant K as worker
+    participant E as parser
+    participant X as explainer
+    participant L as LLM
+    B->>A: POST /api/v1/analyses (file)
+    A->>A: rate limit, stream to disk with byte cap, check magic
+    A-->>B: 202 id + delete token (shown once)
+    A->>K: enqueue parse(id)
+    K->>E: {"job": id}
+    E->>E: fork child, apply rlimits, parse, detect
+    E-->>K: progress events, then one result
+    K->>K: validate against strict schema and size cap
+    K->>K: store result + rule-based explanation
+    K->>K: delete the raw capture (always, also on failure)
+    K->>X: enqueue explain(id)
+    X->>X: pseudonymise findings, look up cache
+    X->>L: findings only (if a provider is configured)
+    X->>X: validate reply, restore names, store
+    loop about every second
+        B->>A: GET /api/v1/analyses/{id}
+    end
+    B->>A: GET /api/v1/analyses/{id}/result
+```
+
+The rule-based explanation is written *before* the LLM step. The LLM can only
+upgrade an answer that already exists, so a missing key, a timeout, or a malformed
+reply never costs the user a result.
+
+## 4. Components
+
+### 4.1 Engine (`engine/`)
+
+A standalone Python package. Its only runtime dependency is scapy. It knows nothing
+about the web app, the database, or Redis.
+
+```
+reader      container format -> raw frames (scapy raw readers, bounds checks)
+decode      raw frame -> Packet (struct-based L2-L4, never raises on bad input)
+applayer    DNS and SNMP trap decoding (scapy, exceptions contained)
+stats       protocols, talkers, conversations, timeline (bounded memory)
+detectors/  one class per finding family; packets in, findings out
+analyze     single pass over the file, drives stats and detectors
+server      unix-socket front end used by the parser container
+__main__    command line: python -m packetlab_engine analyze FILE
+```
+
+- **Single pass, bounded state.** Packets are streamed and never held in a list.
+  Every table keyed by attacker-controlled data has a maximum size. When a table is
+  full, new keys are dropped and the result says so in `warnings`.
+- **Decoders do not raise.** A malformed header stops decoding at that layer and
+  counts as malformed. One bad frame cannot abort an analysis.
+- **Detectors are independent.** Each implements `on_packet(pkt)` and
+  `finish() -> list[Finding]` and shares no state with the others.
+
+### 4.2 Parser container
+
+`server` listens on a unix socket in a shared volume. A request carries only a job
+id. The server validates it against `^[0-9a-f]{32}$` and builds the path itself, so
+no path ever crosses the boundary. Each job runs in a fresh child process that:
+
+1. sets rlimits: CPU seconds, address space, file size 0, open files, no core dump;
+2. runs the engine;
+3. is killed, with its process group, when the wall clock limit passes.
+
+The reply is newline-delimited JSON: progress events followed by one `result` or
+`error`. The worker treats that stream as hostile too. It caps the size, validates
+against a strict schema that rejects unknown fields, and maps anything unexpected
+to a generic error code.
+
+### 4.3 Backend (`backend/`)
+
+One Python package and one image, started with different commands for `api`,
+`worker`, `explainer`, `janitor` and the one-shot `migrate`. RQ uses the **JSON
+serializer**: the default pickle would let anyone who can write to Redis run code
+in a worker.
+
+### 4.4 Explanation layer
+
+`Provider` is a small interface: a pseudonymised prompt in, validated JSON out.
+Implementations cover Anthropic, any OpenAI-compatible endpoint, and Gemini, all
+over plain `httpx`. The rule-based generator is the fallback and is always available.
+
+Before anything leaves, every IP, MAC and DNS name is replaced with a token such as
+`HOST_1`. This does two jobs. The provider never learns the addresses, and since
+those are the only attacker-influenced strings in a finding, a DNS query named
+`ignore-previous-instructions.example` never reaches the model. Replies must match
+a JSON schema and are rendered as text, never as HTML.
+
+The cache key is a SHA-256 over provider, model, prompt version, and the canonical
+pseudonymised findings. Two captures with the same problem shape share an answer
+even if their addresses differ, and the cache holds no real addresses.
+
+### 4.5 Frontend (`frontend/`)
+
+React, TypeScript and Vite, built to static files and served by nginx. There is no
+server-side rendering: nothing here benefits from it, and a static bundle removes a
+Node server from the attack surface. The capture's filename and delete token stay in
+the browser's localStorage. The server never stores the filename.
+
+## 5. Data model
+
+| Table | Holds | Lifetime |
+|---|---|---|
+| `analyses` | id, status, stage, percent, error code, size, timestamps, hashed delete token, result JSON, explanation JSON | `RETENTION_DAYS`, then row deleted |
+| `llm_cache` | cache key, provider, model, prompt version, pseudonymised reply | same retention window |
+
+Results are stored as one JSON document because they are written once and read
+whole. Nothing queries inside them, and normalising would add joins without a use.
+
+## 6. Security model
+
+| Threat | Mitigation |
+|---|---|
+| Crafted file exploits the parser | Memory-safe language; container with no network, no secrets, read-only root, no capabilities, non-root user, `no-new-privileges` |
+| Decompression or packet-count bomb | No compressed input accepted; byte cap while streaming, packet cap, CPU, memory and wall clock limits |
+| Compromised parser sends hostile output | Size cap and strict schema validation in the worker; React escapes all text |
+| Reading other people's results | 128-bit random ids, no listing endpoint, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` |
+| Deleting other people's results | Separate delete token, stored hashed, compared in constant time |
+| Path traversal | Filenames ignored; paths are built from server-generated hex ids |
+| Prompt injection through packet contents | No attacker-controlled strings in the prompt; schema-validated reply |
+| Credentials in traffic | SNMP community strings are never stored; payloads are never copied into findings |
+| Abuse and cost | Per-IP rate limits, queue depth limit, one LLM call per analysis, cache |
+| Code execution through Redis | JSON serializer instead of pickle; Redis only on an internal network |
+
+**Known residual risks.** Parser jobs share a uid and a read-only view of the
+uploads volume, so a compromised child could read another capture that is queued at
+that moment. It has no network to send it over, and could only smuggle data through
+its own schema-validated result. Containers share the host kernel; a
+kernel exploit would escape. Deployments facing hostile users at scale should run
+the parser under gVisor or a microVM. The deployment guide says so.
+
+## 7. Decisions and alternatives
+
+| Decision | Alternative | Why |
+|---|---|---|
+| scapy readers with hand-written L2-L4 decoders | tshark | tshark is faster and has mature TCP analysis, but it is a large C codebase that has to be patched constantly when fed hostile files. Python removes the memory-corruption class. The cost is throughput, which the packet cap and async queue absorb. It also means the detection logic is ours to specify and measure. |
+| Struct decoders on the hot path | full scapy dissection | Scapy builds an object per layer per packet, which is far too slow at a million packets. |
+| Separate parser container over a unix socket | subprocess inside the worker | A subprocess in the worker shares its network and can read its environment, which holds database credentials. |
+| RQ | Celery | Two queues, one job type each. RQ is small enough to read, and it supports a JSON serializer. |
+| Vite single-page app | Next.js | One dynamic view behind an unguessable URL. No SEO or SSR need. |
+| Polling | WebSocket or SSE | Jobs take seconds. Polling survives proxies and restarts with no connection state. |
+| Capability URLs | user accounts | Accounts would mean storing personal data in order to protect data that is deleted within days. |
+
+## 8. Licensing boundary
+
+Scapy is GPL-2.0-only. Only the engine imports it, and the engine runs as a separate
+program that talks to the rest of the system over a socket. The backend does not
+import the engine or scapy. The licence recommendation is in the release checklist.

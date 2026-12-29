@@ -1,0 +1,35 @@
+# Orchestration log
+
+This project is built by three models with separate roles, coordinated from T3 Code.
+This file records what actually happened, in order. Entries are written when the
+work happens. Failures and disagreements stay in.
+
+| Role | Model |
+|---|---|
+| Architecture, hard debugging, security review, final code review, orchestration | Claude (`claude-opus-5-6`) |
+| Spec, large-context reads, test plans, docs, UI critique | Gemini (`gemini-4-hydrogen`, via Antigravity) |
+| Implementation of scoped tickets, tests, refactors | GPT (`gpt-6.3-astra`, via Codex) |
+
+Rules: no model reviews its own work, and every merge needs a review from a
+different model. The one exception is the bootstrap commit on `main` (ignore rules
+and a placeholder README), which had to exist before a pull request could.
+
+## Log
+
+| # | Date | Task | Author | Asked to | Outcome |
+|---|---|---|---|---|---|
+| 1 | 2026-12-29 | Repository bootstrap | Claude | Create the private repo, ignore rules, noreply commit identity | Done. Committed directly to `main` without review (see exception above). |
+| 2 | 2026-12-29 | Architecture and milestone plan | Claude | Define service boundaries, sandbox design, trust model, delivery order | Drafted, review pending. |
+| 3 | 2026-12-29 | Product spec (`docs/SPEC.md`) | Gemini | Write the spec from a brief with fixed architecture decisions and a precise detection contract | Delivered: 11 finding types with exact rules, API, UI and evaluation method. |
+| 4 | 2026-12-29 | Workspace scaffold, CI, AGENTS.md (PR 1) | Claude | Set up the uv workspace, strict checks, history secret scan, agent rules | Opened. First review requested changes. |
+| 5 | 2026-12-29 | Review of PR 1 | GPT | Look for CI that checks nothing, supply-chain gaps, contradictory rules | Changes requested, 4 findings: dangling console script (high), gitleaks checksum not independently pinned, docs referenced before they exist, coverage could miss unimported modules. |
+| 6 | 2026-12-29 | Fixes for PR 1 | Claude | Address the review | Fixed three in code. The missing docs arrive with the M0 docs pull request. Sent back to GPT for re-review. |
+| 7 | 2026-12-29 | Re-review of PR 1 | GPT | Confirm each fix and CI on the new head | Approved. Merged by Claude. |
+| 8 | 2026-12-29 | Architecture review of the spec | Claude | Read the draft against ARCHITECTURE.md and look for rules two engineers could read differently | Seven amendments, listed with reasons in SPEC.md section 13. |
+
+## Disagreements
+
+| Date | Between | About | Resolution |
+|---|---|---|---|
+| 2026-12-29 | Gemini (spec), Claude (architecture) | The draft had the API check the parser socket and return filenames, and kept the raw capture until the job finished, including the LLM step. Claude's architecture gives the API no path to the parser, stores no filenames, and deletes the capture when parsing ends. | Architecture kept. Spec amended. |
+| 2026-12-29 | Gemini (spec), Claude (architecture) | The draft cleared a DNS timeout only when a retry reused the same transaction id. Claude argued that resolvers usually retry with a new id, so lookups that succeeded would be reported as failures. | Rule changed: any answered retry within 10 seconds clears it. |
