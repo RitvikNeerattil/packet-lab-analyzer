@@ -11,3 +11,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/packetlab_engine"]
+
+[project.scripts]
+packetlab-engine = "packetlab_engine.__main__:main"
