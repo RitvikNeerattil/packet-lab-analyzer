@@ -56,6 +56,11 @@ and a placeholder README), which had to exist before a pull request could.
 | 36 | 2026-12-29 | Scenarios for the gaps (PR 11) | Claude, design by Gemini | Implement the 11 scenarios and correct the write-up | The suite now notices 224 of 394 faults, and all 17 gaps are closed. Held-out score on 122 scenarios: 395 of 395, 0 false positives. Sent to Gemini for review. |
 | 37 | 2026-12-29 | Review of PR 10 | Gemini | Check the fixes and whether the detectors match the settled rules | Changes requested, 1 blocking: Claude had written that all 8 rules matched the existing code. One did not, because the decoder dropped the source MAC when the second VLAN tag was cut off. Also 4 non-blocking. |
 | 38 | 2026-12-29 | Fixes for PR 10 | Claude | Address the review | Accepted. Decoder fixed with a test, wrong statement corrected in SPEC and in this log, reader now also accepts a cut in a later section header. |
+| 39 | 2026-12-29 | Re-review of PR 10 | Gemini | Check the VLAN fix at every captured length | Approved, no findings left. Merged. |
+| 40 | 2026-12-29 | Review of PR 11 | Gemini | Decode the new scenarios without the engine, recompute all figures | Approved: 0 blocking, 2 non-blocking. 200 extra seeds per scenario broke no label. Merged. M2 complete. |
+| 41 | 2026-12-29 | Worst-case memory test (PR 12) | Claude | Prove that full state tables fit the 1 GB limit | Reported a peak of 551 MB on CI as the worst case. |
+| 42 | 2026-12-29 | Review of PR 12 | Gemini | Check every table's fill level and look for a worse capture | Changes requested, 3 blocking. Claude's capture left several tables empty because its resets were discarded early, and the test could not tell. Gemini built a capture that needed 915 MB. |
+| 43 | 2026-12-29 | Fixes for PR 12 | Claude | Address the review | Rebuilt the capture along Gemini's lines and reproduced the problem (905 MB). Two limits lowered, the most severe findings are kept when capped, and the test now checks the fill level of 16 tables. New worst case on the development machine: 691 MB. |
 
 ## Disagreements
 
