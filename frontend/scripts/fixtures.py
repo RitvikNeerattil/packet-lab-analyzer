@@ -7,7 +7,6 @@ from tempfile import TemporaryDirectory
 
 from packetlab_backend.explain.service import rule_based
 from packetlab_backend.result import Result
-
 from packetlab_engine.analyze import analyze
 from packetlab_engine.model import Limits
 from packetlab_testgen.capture import Capture
