@@ -1,11 +1,12 @@
-"""Run with uv run frontend/scripts/fixtures.py after fetching origin/feat/explain."""
+"""Make the replies used by the frontend tests: uv run python frontend/scripts/fixtures.py"""
 
 import json
 import random
-import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from packetlab_backend.explain.service import rule_based
+from packetlab_backend.result import Result
 
 from packetlab_engine.analyze import analyze
 from packetlab_engine.model import Limits
@@ -16,16 +17,6 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def generate(tmp: Path) -> None:
-    archive = tmp / "explain.zip"
-    subprocess.run(  # noqa: S603
-        ["git", "archive", "-o", str(archive), "origin/feat/explain", "backend/src"],  # noqa: S607
-        cwd=ROOT.parent,
-        check=True,
-    )
-    sys.path.insert(0, str(archive / "backend/src"))
-    from packetlab_backend.explain.service import rule_based
-    from packetlab_backend.result import Result
-
     for name in ("all", "clean", "truncated", "hostile", "extreme"):
         cap = Capture(random.Random(17))  # noqa: S311
         if name == "clean":
@@ -59,7 +50,9 @@ def generate(tmp: Path) -> None:
         if name == "extreme":
             data["summary"].update(first_ts=-1e16, last_ts=1e16)
             data["findings"][0].update(first_ts=-1e16, last_ts=1e16)
-        (ROOT / "fixtures" / f"{name}.json").write_text(json.dumps(data, indent=2) + "\n")
+        (ROOT / "fixtures" / f"{name}.json").write_text(
+            json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
 
 
 with TemporaryDirectory() as directory:

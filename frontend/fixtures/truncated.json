@@ -649,7 +649,7 @@
       "type": "dns_failure",
       "key": "192.0.2.64|api.example.test|SERVFAIL",
       "severity": "high",
-      "title": "DNS failure",
+      "title": "DNS SERVFAIL for api.example.test from 192.0.2.64",
       "first_ts": 1767225603.024,
       "last_ts": 1767225604.045,
       "count": 2,
