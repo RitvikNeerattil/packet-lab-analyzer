@@ -72,8 +72,9 @@ flowchart LR
     API -->|Enqueue Job JSON| Redis["Redis + RQ"]
     API -->|Store / Read Metadata & Results| PG["Postgres"]
     API -->|Write Raw Upload| Vol["Shared Upload Volume"]
-    RQ_P["Parser Dispatcher / Worker"] -->|Unix Socket on Shared Volume| Parser["Parser Container (No Network, RO Rootfs, Non-Root, No Caps)"]
-    Parser -->|Read Upload & Spawn Bounded Child| Vol
+    Redis -->|Parse Job| RQ_P["Parse Worker"]
+    RQ_P -->|Open read-only, then delete| Vol
+    RQ_P -->|Unix socket: one read-only file descriptor| Parser["Parser Container (No Network, RO Rootfs, Non-Root, No Caps)"]
     Redis -->|Explainer Job| Explainer["Explainer Worker (Internet Egress, No Upload Access)"]
     Explainer -->|Pseudonymized Findings| LLM["Anthropic / OpenAI-Compatible / Gemini API"]
     Explainer -->|Read/Write Cached Explanations| PG
@@ -82,7 +83,7 @@ flowchart LR
 1. **Stack**: FastAPI (Python) backend API, PostgreSQL database, Redis + RQ using JSON serialization (`JSONSerializer`, never `pickle`), React + Vite + TypeScript frontend, orchestrated via Docker Compose.
 2. **Isolated Parser Container (`parser`)**:
    - Runs with **no network access** (`network_mode: none`), no secrets/env credentials, read-only root filesystem, all Linux capabilities dropped (`cap_drop: ALL`), non-root UID/GID, and container memory/PID limits.
-   - Reached solely via a Unix domain socket mounted on a shared volume.
+   - Reached solely via a Unix domain socket on a volume that holds nothing else. It has **no access to the upload volume**: the worker opens the capture and passes one read-only file descriptor over the socket.
    - Executes each parse job in a dedicated child process enforcing OS `rlimits` (address space / CPU / file descriptors) and a hard wall-clock timeout (default `120 s`).
    - Parsing engine is Python: `scapy` for reading `pcap`/`pcapng` containers and decoding DNS/SNMP payloads; bounded `struct`-based decoders for L2–L4 headers.
 3. **Isolated Explainer Worker (`explainer`)**:
@@ -160,7 +161,7 @@ This section defines the normative contract between the **detector implementatio
 - **IPv4**: Dotted-quad without leading zeros (e.g. `192.0.2.10`).
 - **IPv6**: Lowercase RFC 5952 compressed form (e.g. `2001:db8::1`). When combined with a port in a flow key, enclose in square brackets: `[2001:db8::1]:443`.
 - **MAC address**: Lowercase colon-separated 6-octet hex (e.g. `00:00:5e:00:53:01`).
-- **VLAN ID (`vid`)**: 12-bit integer `0..4095`. VID `0` is a priority tag and normalizes to `"untagged"` for VLAN-context grouping (`vlan_mismatch`, `arp_duplicate_ip`, `arp_spoofing`).
+- **VLAN ID (`vid`)**: 12-bit integer `0..4095`. VID `0` is a priority tag and is left out of `vlan_ctx` (6.1.6a).
 - **DNS query name (`qname`)**: ASCII/punycode lowercased with any single trailing dot stripped (e.g. `api.example.test`).
 - **Finding uniqueness**: At most **one finding per distinct `(type, key)` pair** per capture.
 
@@ -187,20 +188,24 @@ This section defines the normative contract between the **detector implementatio
   - `capture_end_ts = prev_effective_ts`.
 - All detector sliding windows, intervals, and duration calculations use `effective_ts`, guaranteeing non-negative durations and deterministic O(1)-memory streaming behavior.
 
-#### 6.1.5 Capture Start Mid-Connection
-- TCP detectors (`tcp_retransmission`, `tcp_zero_window`, `tcp_rst_storm`) **must not** require observing the initial `SYN`/`SYN-ACK` handshake.
-- For `tcp_retransmission`, the first payload-bearing segment observed for an uninitialized directional flow initializes `seen_intervals` and `max_seq_end` without triggering a retransmission.
-- For `tcp_zero_window`, a zero-window episode observed without a preceding `SYN` starts its duration at the first observed `window == 0` packet.
+#### 6.1.5 Connection Lifetime and Mid-Capture Start
+- TCP detectors never require a handshake. The first payload-bearing segment seen in a direction initialises that direction and is not a retransmission.
+- A bare SYN (`SYN=1, ACK=0`) whose sequence number differs from the last bare SYN on that directional flow, or that is the first one seen, starts a **new connection**: sequence state is cleared in **both** directions. A repeated SYN with the same ISN keeps state.
+- A SYN-ACK whose sequence number differs from the last SYN-ACK in its direction clears sequence state in **its own direction only**.
+- Capture-level counters (`data_segments`, `retrans_segments`, zero-window totals) are never cleared, because the finding key is the 4-tuple.
+- An open zero-window episode is discarded when a new connection starts; it is not extended into the new connection.
 
-#### 6.1.6 Exact Port-Mirroring Duplicate Guard (TCP)
-- A TCP packet is classified as a capture-artifact duplicate (e.g. SPAN/port mirroring) and **ignored** by `tcp_retransmission` and `tcp_rst_storm` if it matches the immediately preceding packet on the same directional 4-tuple on all of:
-  - `effective_ts - prev_effective_ts <= 0.002` (2 ms)
-  - For IPv4: `ip_id == prev_ip_id`
-  - `ttl_or_hop_limit == prev_ttl_or_hop_limit`
-  - `tcp_flags == prev_tcp_flags`
-  - `seq == prev_seq`
-  - `tcp_payload_len == prev_tcp_payload_len`
-  - `tcp_checksum == prev_tcp_checksum`
+#### 6.1.6 Port-Mirroring Duplicate Guard (TCP)
+- A TCP packet is a capture-artifact copy if it matches the **immediately preceding decoded TCP packet on the same directional 4-tuple** on all of: `ip_id` (IPv4 only), TTL or hop limit, flags, `seq`, `ack`, window, checksum and `tcp_payload_len`, **and** the time between them is `<= 2 ms`.
+- The predecessor is always the previous packet in that direction, **including one that was itself a copy**. A run of copies each within 2 ms of the last is therefore discarded in full.
+- Copies are discarded by all three TCP detectors before any state changes. They still count in traffic statistics.
+
+#### 6.1.6a VLAN Tags and VLAN Context
+- At most two tags are read. TPIDs `0x8100`, `0x88a8` are recognised. A frame with an incomplete tag, or with a third tag, is not decoded above L2; its first two tags are still inspected by the VLAN detectors.
+- `vlan_ctx` is the ordered path of non-zero VIDs joined with `.` (for example `10`, or `10.20` for customer VLAN 20 inside service VLAN 10), or `untagged` when there is none.
+
+#### 6.1.6b Time Arithmetic
+Timestamps are integer nanoseconds inside the engine, and every comparison in this section is exact and inclusive where written `<=` or `>=`. A sliding window of `10 s` contains two events when their times differ by at most `10 s`. When several windows tie for the peak, the earliest is reported, bounded by its first and last actual events.
 
 #### 6.1.7 Severity Scale
 Every finding uses one of three severity levels: `high`, `medium`, `low`.
@@ -213,20 +218,15 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Meaning**: A TCP sender transmitted payload bytes whose sequence range had already been transmitted in that same direction, indicating packet loss, severe path reordering, or spurious RTOs.
 - **Key**: Directional flow `"<srcip>:<sport>><dstip>:<dport>"` (e.g. `"192.0.2.10:54321>198.51.100.20:443"` or `"[2001:db8::1]:54321>[2001:db8::2]:443"`).
 - **Exact Trigger Rule**:
-  - Maintain per directional flow: `isn: int | None`, `seen_intervals: list[tuple[int, int]]` (sorted, non-overlapping unwrapped 64-bit byte intervals; cap at 128 intervals by dropping the lowest-sequence interval if exceeded), `max_seq_end: int | None`, `data_segments: int`, `retrans_segments: int`, `retrans_bytes: int`.
-  - **Connection reuse reset**: When a segment with `SYN == 1` arrives:
-    - If not a port-mirror duplicate (6.1.6) and (`isn is None` OR `raw_seq != isn`), treat it as the start of a new connection: set `isn = raw_seq`, `anchor_seq32 = raw_seq`, `seen_intervals = []`, `max_seq_end = None`. A repeated SYN with the same ISN changes nothing.
-    - `data_segments` and `retrans_segments` are **not** reset: they accumulate over every connection that used the 4-tuple, because the finding key is the 4-tuple.
-    - Payload carried on a SYN (TCP Fast Open) occupies sequence numbers starting at `raw_seq + 1`.
-  - Ignore segments matching the port-mirror duplicate rule (6.1.6).
-  - Unwrap `raw_seq` relative to the flow's anchor `anchor_seq32` (set on first packet as `raw_seq`) using signed 32-bit difference: `offset = ((raw_seq - anchor_seq32 + 2**31) % 2**32) - 2**31`, keeping a running `base_epoch` when `offset` wraps across `2^31` so `s = unwrapped_seq`, `e = s + tcp_payload_len`.
-  - **Keep-alive exclusion**: If `max_seq_end is not None` AND `ACK == 1` AND `SYN == 0` AND `FIN == 0` AND `RST == 0` AND `tcp_payload_len <= 1` AND `raw_seq == (max_seq_end - 1) % 2**32`, skip (neither `data_segments` nor `retrans_segments`).
-  - Only segments with `tcp_payload_len > 0` are processed further:
-    - Increment `data_segments` by `1`.
-    - Check if `[s, e)` is **entirely contained** within an existing interval `[a, b)` in `seen_intervals` (`a <= s and e <= b`).
-      - If yes: increment `retrans_segments` by `1` and `retrans_bytes` by `tcp_payload_len`.
-      - If no: merge `[s, e)` into `seen_intervals` (coalescing overlapping/adjacent intervals). Update `max_seq_end = max(max_seq_end, e)`. (Note: an out-of-order segment filling a sequence gap has `[s, e)` not contained in `seen_intervals`, so it is NOT flagged.)
-  - **Trigger**: `retrans_segments >= 3` **AND** `(retrans_segments / data_segments) >= 0.01` (`>= 1%`).
+  - Skip copies (6.1.6) and apply connection resets (6.1.5).
+  - Per direction keep `seen_intervals` (sorted, disjoint, half-open byte ranges in absolute sequence space), `max_seq_end`, `data_segments`, `retrans_segments`, `retrans_bytes`.
+  - **Absolute sequence numbers**: the first sequence number seen in a direction is used as is. Each later one becomes the value congruent to it modulo `2^32` that is nearest to `max_seq_end` (or to the initial value while there is no payload yet). An exact half-space tie resolves downward.
+  - A SYN occupies one sequence number, so payload carried on a SYN starts at `seq + 1`. Payload on a repeated SYN is processed like any other.
+  - **Keep-alive exclusion**: skip a segment with `ACK=1`, `SYN=FIN=RST=0`, `tcp_payload_len <= 1` and `seq == (max_seq_end - 1) mod 2^32`, compared as 32-bit wire values.
+  - **Zero-window probe exclusion**: track the peer's last window and ACK number from its non-SYN, non-RST segments. While the peer's window is 0, skip a segment with `ACK=1`, `SYN=FIN=RST=0`, `tcp_payload_len == 1` and `seq` equal to the peer's last ACK number or that number minus 1. Probe state clears when the peer reopens its window, on RST, and on a new connection.
+  - Skipped segments change no counter and no interval.
+  - For every other segment with `tcp_payload_len > 0`, covering `[s, e)`: increment `data_segments`. If one interval already contains `[s, e)` entirely, increment `retrans_segments` and add to `retrans_bytes`. Otherwise merge `[s, e)` in, joining overlapping and adjacent intervals, and update `max_seq_end`. Only after merging, if there are more than 128 intervals, drop the lowest.
+  - **Trigger**, evaluated once at end of capture on unrounded values: `retrans_segments >= 3` **AND** `retrans_segments / data_segments >= 0.01`.
 - **Severity Rule**:
   - `high`: `retrans_segments >= 20` OR `(retrans_segments / data_segments) >= 0.10`
   - `medium`: `retrans_segments >= 5` OR `(retrans_segments / data_segments) >= 0.03`
@@ -244,11 +244,13 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
   - Out-of-order arrival filling a previously unseen sequence gap.
   - Exact duplicate frames from port mirroring within `<= 2 ms` matching 6.1.6.
   - New TCP connection reusing the same 4-tuple after a `SYN` with a different ISN.
+  - Zero-window probes, including repeated ones.
   - Pure `ACK`/`SYN`/`FIN`/`RST` control segments with `tcp_payload_len == 0`.
   - Fewer than `3` retransmissions, or retransmission rate `< 1%` (e.g., 3 retransmissions in 500 data segments = `0.6%`).
 - **Known Blind Spots**:
   - Partial overlap / TCP re-segmentation (coalesced retransmission extending past previously sent `seq + len`) is not counted because `[s, e)` is not *entirely* contained in `seen_intervals`.
   - IPv4/IPv6 fragmented packets.
+  - A genuine one-byte retransmission while the peer's window is zero looks the same as a probe and is not counted.
   - Two genuine retransmissions occurring faster than `2 ms` with identical IP ID and checksum (rare).
 
 ---
@@ -257,7 +259,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Meaning**: A TCP endpoint advertised a receive window of `0` bytes, signaling buffer exhaustion and stalling incoming data in the reverse direction.
 - **Key**: Directional flow `"<srcip>:<sport>><dstip>:<dport>"` of the host **advertising** `window == 0` (i.e., `srcip:sport` is the sender of the packet with `tcp.window == 0`).
 - **Exact Trigger Rule**:
-  - Consider only TCP packets with `SYN == 0` and `RST == 0`.
+  - Skip copies (6.1.6). An `RST` closes open episodes in both directions **before** any other filtering. After that, consider only TCP packets with `SYN == 0` and `RST == 0`.
   - Maintain per directional flow: `zw_open_ts: float | None`, `zero_window_count: int`, `episodes: int`, `total_duration_s: float`, `max_duration_s: float`, `unrecovered_at_end: bool`.
   - If `tcp.window == 0`:
     - Increment `zero_window_count`.
@@ -291,7 +293,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 ---
 
 #### 3. `tcp_rst_storm`
-- **Meaning**: A single source IP emitted a high-rate burst of TCP `RST` packets, typical of a crashed/restarting service, firewall/middlebox reset flood, or aggressive port scan.
+- **Meaning**: A single source IP emitted a high-rate burst of TCP `RST` packets, as seen with a restarting service, a middlebox resetting flows, or a port scan. It can also be routine (a host refusing many connections), so the text describes the burst and does not assert a fault.
 - **Key**: `"<srcip>"` (canonical IPv4 or compressed lowercase IPv6 without brackets).
 - **Exact Trigger Rule**:
   - Exclude port-mirror duplicates per 6.1.6.
@@ -327,7 +329,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
   - Inspect ARP packets (`ethertype == 0x0806`, `hwtype == 1`, `ptype == 0x0800`, `hlen == 6`, `plen == 4`, `opcode in {1, 2}`).
   - Extract `psrc` (claimed IPv4) and `hwsrc` (claiming MAC).
   - Ignore packets where `psrc == "0.0.0.0"` (RFC 5227 ARP probes) or `hwsrc in {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"}`.
-  - Determine `vlan_ctx`: `"untagged"` if no 802.1Q/802.1ad tag or `vid == 0`, else `str(outer_vid)`.
+  - Determine `vlan_ctx` (6.1.6a).
   - Track state per `(vlan_ctx, psrc)`: `seen_macs: set[str]`, `last_mac: str | None`, `alternation_count: int`.
   - When `(vlan_ctx, psrc)` is claimed by `hwsrc`:
     - If `last_mac is not None` and `hwsrc != last_mac` and `hwsrc in seen_macs`: increment `alternation_count` (a previously seen MAC claimed the IP again after another MAC claimed it).
@@ -355,7 +357,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 ---
 
 #### 5. `arp_gratuitous`
-- **Meaning**: A MAC address transmitted an excessive burst of Gratuitous ARP (GARP) frames in a short window, indicating a flapping HA service, conflict loop, or cache-poisoning activity.
+- **Meaning**: A MAC address transmitted an excessive burst of Gratuitous ARP (GARP) frames in a short window, as seen with a flapping HA service, a conflict loop, or cache poisoning. A failover announcing several virtual IPs can also reach the threshold and **is** reported; the text describes the burst and does not assert a fault.
 - **Key**: `"<mac>"` (sender `arp.hwsrc`, lowercase colon-separated).
 - **Exact Trigger Rule**:
   - Inspect ARP packets (`hwtype == 1`, `ptype == 0x0800`, `hlen == 6`, `plen == 4`, `opcode in {1, 2}`).
@@ -388,14 +390,19 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Key**: `"<mac>"` (attacker `arp.hwsrc`, lowercase colon-separated).
 - **Exact Trigger Rule**:
   - Inspect ARP packets (`hwtype == 1`, `ptype == 0x0800`, `hlen == 6`, `plen == 4`, `opcode in {1, 2}`), ignoring `psrc == "0.0.0.0"` and `hwsrc in {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"}`.
-  - **Unsolicited ARP reply definition**: An ARP reply (`opcode == 2`) with `(vlan_ctx, psrc, hwsrc, pdst, hwdst)` is **unsolicited** iff there was **no** preceding ARP request (`opcode == 1`) on the same `vlan_ctx` within `[reply_ts - 2.0, reply_ts]` where `req.pdst == reply.psrc` AND (`req.psrc == reply.pdst` OR `req.hwsrc == reply.hwdst`). (Note: broadcast/gratuitous replies with `hwdst == 00:00:00:00:00:00` or `eth.dst == ff:ff:ff:ff:ff:ff` or `psrc == pdst` have no matching unicast requester and are therefore unsolicited.)
+  - **Request index**: valid ARP requests, **including** RFC 5227 probes with sender `0.0.0.0`, are remembered for 2.0 s for matching only. Probes are never claims.
+  - **Unsolicited reply** (`opcode == 2`), first matching rule wins:
+    1. `psrc == pdst` (gratuitous) or `hwdst == 00:00:00:00:00:00`: always unsolicited.
+    2. Solicited if a request on the same `vlan_ctx` in the inclusive window `[reply_ts - 2.0 s, reply_ts]` has `req.pdst == reply.psrc` and (`req.psrc == reply.pdst` or `req.hwsrc == reply.hwdst`). The Ethernet destination is irrelevant, so a broadcast answer to a real request is solicited.
+    3. Otherwise unsolicited.
+  - Unsolicited replies are counted per `(vlan_ctx, ip, mac)` while streaming. Contention is decided at end of capture.
   - **Contested IP definition**: For a given `vlan_ctx` and MAC `M`, an IPv4 address `ip` claimed (`opcode in {1, 2}`) by `M` is **contested** iff at least one other MAC `M' != M` also claimed `ip` (`psrc == ip`) on the same `vlan_ctx` anywhere in the capture.
   - **Trigger**: For MAC `M`:
     - `contested_ips_count >= 2` (at least 2 distinct `(vlan_ctx, ip)` pairs claimed by `M` are contested by another MAC), **AND**
     - `unsolicited_replies_on_contested_ips >= 3` (`M` sent at least 3 unsolicited ARP replies across those contested IPs).
 - **Interaction with `arp_duplicate_ip` (Normative)**:
   - In a bidirectional MITM ARP spoofing capture where victim `A` and gateway `B` both claim their IPs before and again after attacker `M` spoofs them (`A -> M -> A`), **`arp_duplicate_ip` IS ALSO EXPECTED** on each victim IP whose owner alternates with `M`.
-  - If a victim IP was claimed by its legitimate owner only once before `M` spoofed it and never reclaimed afterward (`A -> M -> M`), `arp_duplicate_ip` **will NOT** trigger on that IP, while `arp_spoofing` **WILL** trigger on `M`.
+  - If a victim IP was claimed by its legitimate owner only once before `M` spoofed it and never reclaimed afterward (`A -> M -> M`), `arp_duplicate_ip` **will NOT** trigger on that IP. `arp_spoofing` triggers on `M` only if both of its thresholds are met; `A -> M -> M` on one IP is never enough.
 - **Severity Rule**:
   - `high`: `unsolicited_replies_on_contested_ips >= 10` OR `contested_ips_count >= 5`
   - `medium`: otherwise (`contested_ips_count >= 2` and `unsolicited_replies_on_contested_ips >= 3`)
@@ -422,7 +429,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Meaning**: Frames carry two stacked 802.1Q tags where the outer EtherType (TPID) is `0x8100` (and inner TPID is `0x8100`), indicating a VLAN-hopping double-tag injection or misconfigured `0x8100`-on-`0x8100` trunk.
 - **Key**: `"<outer_vid>><inner_vid>"` (decimal IDs, e.g. `"10>20"`).
 - **Exact Trigger Rule**:
-  - Check Ethernet L2 header: outer EtherType `== 0x8100` **AND** inner EtherType `== 0x8100`.
+  - Look at the first two tags. Trigger when both TPIDs are `0x8100`, **whatever their VIDs**: outer VID 0 over inner VID 20 is reported as `0>20`.
   - Legitimate IEEE 802.1ad QinQ frames with outer TPID `0x88A8` (and inner `0x8100` or `0x88A8`) **must NOT** trigger.
   - Single-tagged 802.1Q frames (`0x8100` followed by non-VLAN EtherType) **must NOT** trigger.
   - **Trigger**: `frame_count >= 1` for `(outer_vid, inner_vid)`.
@@ -440,7 +447,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
   - `last_ts` (float)
 - **Benign Look-Alikes (Must NOT Trigger)**:
   - IEEE 802.1ad QinQ (`outer TPID = 0x88A8`, `inner TPID = 0x8100`).
-  - Standard single-tagged 802.1Q frames (`0x8100`) and priority-tagged frames (`VID = 0`).
+  - Standard single-tagged 802.1Q frames (`0x8100`) and frames with a single priority tag (`VID = 0`).
 - **Known Blind Spots**:
   - Double-tagged attacks captured *after* the outer tag was stripped by the upstream switch.
 
@@ -450,17 +457,17 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Meaning**: The same source MAC and source IP pair appears across multiple VLANs (or both tagged and untagged), indicating native-VLAN mismatch, asymmetric VLAN bridging, or trunk leak, while avoiding false positives on trunked routers-on-a-stick.
 - **Key**: `"<mac>"` (source Ethernet `eth.src`, lowercase colon-separated).
 - **Exact Trigger Rule**:
-  - For each frame with a valid Ethernet header, determine `vlan_ctx`: `"untagged"` if no VLAN tag or `outer_vid == 0`, else `str(outer_vid)`.
-  - Extract `src_ip` from ARP (`arp.psrc`), IPv4 (`ip.src`), or IPv6 (`ipv6.src`), ignoring `0.0.0.0` and `::`.
+  - For each frame with a valid Ethernet header, determine `vlan_ctx` (6.1.6a). Everything below is decided at end of capture.
+  - Extract `src_ip` from ARP (`arp.psrc`), IPv4 (`ip.src`), or IPv6 (`ipv6.src`), ignoring `0.0.0.0` and `::`. ARP counts only when `arp.hwsrc == eth.src`.
   - Per `mac = eth.src`, record:
     - `vlans_for_ip[src_ip]`: set of `vlan_ctx` values where `(mac, src_ip)` appeared.
     - `arp_vlans_for_ip[psrc]`: set of `vlan_ctx` values where `(mac, psrc)` appeared in ARP.
     - `ips_in_vlan[vlan_ctx]`: set of `src_ip` values seen with `mac` on `vlan_ctx`.
   - Identify `overlapping_ips = [ip for ip, vs in vlans_for_ip.items() if len(vs) >= 2]`.
   - Identify `arp_overlap = any(len(vs) >= 2 for vs in arp_vlans_for_ip.values())`.
-  - **Router-on-a-stick exemption**: Count `exclusive_vlan_count`, the number of `vlan_ctx` values for `mac` that have at least one `src_ip` exclusive to that `vlan_ctx` (`len(vlans_for_ip[ip]) == 1`).
-  - **Trigger**: `len(overlapping_ips) >= 1` **AND** (`arp_overlap == True` **OR** `exclusive_vlan_count < 2`).
-    - *Rationale*: A trunked router-on-a-stick has distinct local gateway/interface IPs per VLAN (`exclusive_vlan_count >= 2`) and never ARPs the same `psrc` on multiple VLANs, even when it forwards external WAN `src_ip` traffic onto multiple VLANs. A host on a mismatched trunk/native VLAN shares its own `(mac, ip)` across VLANs without distinct per-VLAN interface IPs (or ARPs the same IP on multiple VLANs).
+  - **Router-on-a-stick exemption**: `interface_vlan_count` is the number of `vlan_ctx` values in which this MAC sent ARP with a sender IP that the MAC used in **no other** `vlan_ctx`. Those are the router's own interface addresses. Forwarded IP traffic never counts towards the exemption, because its source addresses belong to other hosts.
+  - **Trigger**: `len(overlapping_ips) >= 1` **AND** (`arp_overlap == True` **OR** `interface_vlan_count < 2`).
+    - *Rationale*: A trunked router-on-a-stick has distinct local gateway/interface IPs per VLAN (`interface_vlan_count >= 2`) and never ARPs the same `psrc` on multiple VLANs, even when it forwards external WAN `src_ip` traffic onto multiple VLANs. A host on a mismatched trunk/native VLAN shares its own `(mac, ip)` across VLANs without distinct per-VLAN interface IPs (or ARPs the same IP on multiple VLANs).
 - **Severity Rule**:
   - `high`: `arp_overlap == True` OR `len(union_of_overlapping_vlan_contexts) >= 3`
   - `medium`: otherwise
@@ -473,11 +480,11 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
   - `first_ts` (float)
   - `last_ts` (float)
 - **Benign Look-Alikes (Must NOT Trigger)**:
-  - Router-on-a-stick / trunked L3 gateway with distinct interface IPs on VLAN 10 (`192.0.2.1`) and VLAN 20 (`198.51.100.1`), including when forwarding external WAN `src_ip`s (`203.0.113.5`) onto both VLAN 10 and VLAN 20.
+  - Router-on-a-stick / trunked L3 gateway with distinct interface IPs on VLAN 10 (`192.0.2.1`) and VLAN 20 (`198.51.100.1`), with ARP from both interface IPs in the capture, including when forwarding external WAN `src_ip`s (`203.0.113.5`) onto both VLAN 10 and VLAN 20.
   - Switch/AP sending pure L2 control frames (STP, LLDP, CDP without IP) on multiple VLANs.
 - **Known Blind Spots**:
   - Pure non-IP L2 VLAN mismatch (e.g., EtherType other than IPv4/IPv6/ARP).
-  - Router-on-a-stick forwarding external `src_ip` traffic onto two VLANs when zero local-subnet packets from the router's own VLAN IPs appear in the capture.
+  - Router-on-a-stick forwarding external `src_ip` traffic onto two VLANs when the capture holds ARP from fewer than two of its own interface addresses. This is a possible **false positive**, and it includes IPv6-only routers.
 
 ---
 
@@ -486,7 +493,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Key**: `"4095"`.
 - **Exact Trigger Rule**:
   - Inspect all 802.1Q (`0x8100`) and 802.1ad (`0x88A8`) tags present in the Ethernet frame (up to 2 stacked tags).
-  - **Trigger**: `frame_count >= 1` where any tag has `vid == 4095` (`0xFFF`).
+  - **Trigger**: `frame_count >= 1` where either inspected tag has `vid == 4095` (`0xFFF`). A frame counts once even if both do.
   - VID `0` (`0x000`, priority tag) and VIDs `1..4094` **must NOT** trigger.
 - **Severity Rule**:
   - `high`: `frame_count >= 10`
@@ -515,12 +522,12 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
     - **SNMPv1 (`version == 0`) with `Trap-PDU` (tag `4`)**:
       - Map `generic-trap`: `0 -> "coldStart"`, `1 -> "warmStart"`, `2 -> "linkDown"`, `3 -> "linkUp"`, `4 -> "authenticationFailure"`, `5 -> "egpNeighborLoss"`, `6 -> f"{enterprise_oid}.0.{specific_trap}"` (dotted numeric OID, no leading dot).
     - **SNMPv2c (`version == 1`) with `SNMPv2-Trap` (tag `7`) or `InformRequest` (tag `6`)**:
-      - Extract `snmpTrapOID.0` from varbind `1.3.6.1.6.3.1.1.4.1.0` (typically `varbindlist[1]`); map `1.3.6.1.6.3.1.1.5.{1..6}` to `{"coldStart", "warmStart", "linkDown", "linkUp", "authenticationFailure", "egpNeighborLoss"}`, otherwise use canonical dotted numeric OID without leading dot (fallback `"unknown"` if absent).
+      - Extract `snmpTrapOID.0` from varbind `1.3.6.1.6.3.1.1.4.1.0` (the first correctly typed one in wire order); map `1.3.6.1.6.3.1.1.5.{1..6}` to `{"coldStart", "warmStart", "linkDown", "linkUp", "authenticationFailure", "egpNeighborLoss"}`, otherwise use canonical dotted numeric OID without leading dot (`"unknown"` if absent). A v1 `generic-trap` outside `0..6` is ignored. The key always uses the IP source address, even when the v1 agent address differs. BER depth, varbind count and OID length are bounded before conversion.
   - **Credential Handling**: Evaluate `is_default = (community in {"public", "private"})` in memory and **discard `community` immediately**. Never store, log, or display the community string.
   - **Trigger**: `trap_count >= 1` per `(ip.src, trap_name_or_oid)`.
 - **Severity Rule** (by trap type):
   - `high`: `trap_name_or_oid in {"linkDown", "authenticationFailure"}`
-  - `medium`: `trap_name_or_oid in {"warmStart", "egpNeighborLoss"}` OR custom/enterprise OID
+  - `medium`: `trap_name_or_oid in {"warmStart", "egpNeighborLoss", "unknown"}` OR custom/enterprise OID
   - `low`: `trap_name_or_oid in {"coldStart", "linkUp"}`
 - **Evidence Fields**:
   - `agent_ip` (str)
@@ -545,23 +552,14 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Meaning**: A client experienced DNS resolution errors (`NXDOMAIN`, `SERVFAIL`, `REFUSED`) or unanswered DNS queries (`TIMEOUT`).
 - **Key**: `"<client_ip>|<qname>|<rcode_or_TIMEOUT>"` (e.g. `"192.0.2.10|db.example.test|NXDOMAIN"` or `"192.0.2.10|slow.example.test|TIMEOUT"`).
 - **Exact Trigger Rule**:
-  - Scope: Standard DNS on **UDP port `53`** (and single-segment **TCP port `53`** where `tcp.sport == 53 or tcp.dport == 53` and valid 2-byte DNS length prefix fits in segment).
+  - Scope: DNS on **UDP port 53**, and on **TCP port 53** by walking complete length-prefixed messages from the start of the segment payload, stopping at the first incomplete one (at most 16 messages per segment).
   - **Exclusions**: Exclude mDNS (port `5353`, `224.0.0.251`, `ff02::fb`), LLMNR (port `5355`, `224.0.0.252`, `ff02::1:3`), and NetBIOS-NS (port `137`).
   - Normalize `qname`: lowercase ASCII, strip trailing `.`.
-  - **Query tracking (`qr == 0`, `dport == 53`, `qdcount >= 1`)**:
-    - Key pending query by `(proto, client_ip, client_port, server_ip, server_port, txid, qname, qtype)`.
-    - Record `first_query_ts` (if same key already pending, keep earliest timestamp and increment `raw_retries` rather than overwriting).
-  - **Response matching (`qr == 1`, `sport == 53`)**:
-    - Match against `pending_queries` using `(proto, dst_ip, dst_port, src_ip, src_port, txid, qname, qtype)` when `qdcount >= 1`, or `(proto, dst_ip, dst_port, src_ip, src_port, txid)` when `qdcount == 0`.
-    - Remove matched entry from `pending_queries` (regardless of RCODE, so retried queries that eventually receive `NOERROR` are cleared).
-    - If `rcode` in `{2: "SERVFAIL", 3: "NXDOMAIN", 5: "REFUSED"}`:
-      - Deduplicate duplicate response packets having identical `(5-tuple, txid, qname, qtype, rcode)` arriving within `<= 2.0 s` of a prior identical failed response.
-      - Otherwise increment `failure_count` for key `"<client_ip>|<qname>|<rcode_name>"`.
-  - **Timeout evaluation at `capture_end_ts`**:
-    - Consider remaining `pending_queries` where `(capture_end_ts - first_query_ts) >= 5.0 s`.
-    - **Answered retries**: Drop a pending query if a *different* query from the same `(client_ip, qname, qtype)`, sent no more than `10.0 s` after it, was matched by any response (any RCODE). Resolvers normally retry with a new transaction id or source port, and the client did get its answer.
-    - **Retry de-duplication**: Sort remaining timed-out queries by `first_query_ts` per `(client_ip, qname, qtype)`. Coalesce consecutive unanswered queries for the same `(client_ip, qname, qtype)` occurring within `<= 10.0 s` of the current coalesced window's start into **one** logical timeout event (`failure_count += 1`, while adding all packets to `raw_query_count`).
-    - Emit under key `"<client_ip>|<qname>|TIMEOUT"`.
+  - **Query tracking** (`qr == 0`, `dport == 53`, `qdcount >= 1`): only the first question is used. Pending queries are keyed by `(proto, client_ip, client_port, server_ip, server_port, txid, qname, qtype)`. A repeat of a pending key keeps the first timestamp and increments `raw_query_count`.
+  - **Response matching** (`qr == 1`, `sport == 53`): a response consumes the pending query with the same key. If the response has no question section, it consumes the pending query on the same 5-tuple and txid only if there is **exactly one**, and takes its name and type. A response with no match, or an ambiguous one, is ignored: a capture that starts mid-exchange says nothing about what the client asked.
+  - **Error counting**: a matched response with rcode 2 (`SERVFAIL`), 3 (`NXDOMAIN`) or 5 (`REFUSED`) increments `failure_count` for `"<client_ip>|<qname>|<rcode>"`.
+  - **Answered retries**: a *retry group* is `(client_ip, qname, qtype)`. When any query in the group is matched by a response (any rcode), every pending query in the group that was first sent `0..10.0 s` **before that query was sent** is suppressed for timeout purposes, however late the answer came. Suppressed queries stay matchable.
+  - **Timeouts**, at `capture_end_ts`: take the pending, unsuppressed queries that are at least `5.0 s` old, in capture order. Within a retry group, the first starts an event; queries sent within `10.0 s` of the event's **first** query belong to it, and the next one starts a new event. Events never chain. Each event adds 1 to `failure_count` of `"<client_ip>|<qname>|TIMEOUT"`. Example: queries at 0, 9 and 18 s with capture end at 24 s make two events.
   - **Trigger**: `failure_count >= 1` for any `(client_ip, qname, rcode_or_TIMEOUT)`.
 - **Severity Rule**:
   - `high`: `rcode in {"SERVFAIL", "REFUSED"}` OR (`rcode == "TIMEOUT"` and `failure_count >= 3`)
@@ -581,9 +579,10 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
   - `NOERROR` responses, including `NODATA` (`NOERROR` with `ancount == 0`).
   - Unanswered queries sent `< 5.0 s` before `capture_end_ts`.
   - Queries whose first attempt is dropped/unanswered, followed by a retry with the same `(5-tuple, txid)` that receives `NOERROR`.
-  - An unanswered query followed within `10.0 s` by a retry using a new transaction id or source port that is answered.
+  - An unanswered query followed within `10.0 s` by a retry using a new transaction id or source port that is answered, even if the answer arrives later than that.
   - mDNS (`5353`) and LLMNR (`5355`) queries/responses.
 - **Known Blind Spots**:
+  - Error responses whose query is not in the capture.
   - DNS over HTTPS (DoH, TCP/443) and DNS over TLS (DoT, TCP/853).
   - Multi-segment TCP/53 DNS responses.
   - Queries that fail with `NOERROR` + 0 answers (`NODATA`) are intentionally excluded.
@@ -599,8 +598,8 @@ To bound Postgres storage, API payload size (`<= 2 MB`), and browser rendering t
 | `protocols` | `25` | Descending by `bytes`, then `packets` | `protocols_truncated`, `total_protocols` |
 | `talkers` | `50` | Descending by `total_bytes`, then `total_packets` | `talkers_truncated`, `total_talkers` |
 | `conversations` | `100` | Descending by `total_bytes`, then `total_packets` | `conversations_truncated`, `total_conversations` |
-| `timeline_buckets` | `120` | Chronological (adaptive width `max(0.1, duration / 120)`) | Never truncated (adaptive binning) |
-| `findings` | `200` | Severity (`high > medium > low`), then impact/count desc, then `(type, key)` asc | `findings_truncated`, `total_findings` |
+| `timeline_buckets` | `120` | Chronological (7.4) | Never truncated |
+| `findings` | `200` | Severity (`high > medium > low`), then `(type, key)` ascending | `findings_truncated`, `total_findings` |
 | Evidence lists (`sample_*`, `macs`, `ips`) | `5–10` per field | First observed or highest count (specified per detector) | `evidence_truncated` (bool per finding if applicable) |
 | Packets parsed | `1,000,000` (configurable) | Capture order | `packets_truncated`, `packets_parsed` |
 
@@ -611,11 +610,36 @@ Whenever any `*_truncated` boolean is `true`, the API includes the full `truncat
 ### 7.1 Counting Rules for `protocols`
 Each packet is counted once at every layer it was decoded to (`L2`, `L3`, `L4`, `L7`), so a DNS query over UDP adds one to `IPv4` (L3), `UDP` (L4) and `DNS` (L7). `percent_packets` is always relative to `packets_parsed`. Percentages may therefore only be compared or summed within one layer, and the UI groups the chart by layer. `L2` lists only non-IP protocols (`ARP`, `LLDP`, `STP`, `Other L2`). `L7` is assigned from successfully decoded DNS and SNMP, and otherwise from well-known ports, in which case the name is a guess and the UI says so.
 
-### 7.2 Memory Bounds
-Every table keyed by capture contents has a fixed maximum number of entries. When one is full, new keys are ignored, existing keys keep updating, and the result carries an entry in `warnings` (a list of stable codes) that the UI displays.
+### 7.2 State Limits
+Every table keyed by capture contents is bounded. These limits are shared by the engine and the tests.
+
+| Limit | Default |
+| --- | --- |
+| Packets analysed | 1,000,000 |
+| Largest frame | 262,144 bytes |
+| Directional TCP flows | 100,000 |
+| Sequence intervals per direction / in total | 128 / 500,000 |
+| Conversations | 100,000 |
+| Hosts | 50,000 |
+| Tracked keys per ARP, VLAN, SNMP, DNS or RST table | 50,000 |
+| ARP requests held for matching | 50,000 |
+| DNS name / OID length | 255 bytes / 64 arcs |
+
+When a table is full, new keys are ignored, existing keys keep updating, and `warnings` gains a stable code: `STATS_INCOMPLETE:<table>` or `DETECTOR_INCOMPLETE:<type>`. For statistics, `total_*` counts are then lower bounds.
+
+Missing state can **hide** a finding from any detector, which the warning discloses. For three rules it could also **invent** one, because they rely on something being absent: `arp_spoofing` (no matching request), `vlan_mismatch` (no interface address) and `dns_failure` with `TIMEOUT` (no answer). Those findings are not emitted at all once their state is incomplete. Other findings stand, since what was counted did happen.
+
+Accuracy fixtures must stay within the limits. Overflow behaviour is tested separately.
 
 ### 7.3 Explanation Coverage
-The LLM receives at most the 25 highest-ranked findings. All other findings always carry rule-based text, so every finding has an explanation.
+The LLM receives at most the 25 highest-ranked findings. All other findings always carry rule-based text, so every returned finding has exactly one explanation, each with its own `source` (`llm` or `rule_based`).
+
+Prompts are built only from fixed enumerations, bounded numbers and typed pseudonyms (`HOST_n`, `MAC_n`, `NAME_n`, and `OID_n` for vendor trap OIDs). Raw keys, titles and evidence maps are left out, and findings are referred to by ordinal. A reply that contains an unknown token is rejected. Caching happens **before** names are restored, so one analysis can never leak into another.
+
+The stored result is capped at 2,000,000 bytes after restoration. If it is larger, LLM text is replaced by rule-based text, then the lowest-ranked findings are dropped and disclosed.
+
+### 7.4 Timeline Buckets
+Buckets start at the first effective timestamp with a width of 100 ms and are half-open. When a packet falls past bucket 119, adjacent pairs are merged and the width doubles, repeatedly if needed. `anomaly_events` counts each returned finding once, in the bucket holding its `first_ts`. Whether the capture was cut short is learned by probing for one more record after the packet limit, without analysing it.
 
 ---
 
@@ -653,6 +677,7 @@ stateDiagram-v2
   "status": "queued",
   "stage": "queued",
   "percent": 0,
+  "created_at": "2026-12-29T17:15:00Z",
   "poll_url": "/api/v1/analyses/3f9a1c5e7b2d4f608192a3b4c5d6e7f8",
   "expires_at": "2027-01-05T17:15:00Z"
 }
@@ -676,7 +701,7 @@ stateDiagram-v2
 - When `status == "failed"`, `error` contains `{ "code": "PARSE_TIMEOUT", "message": "Capture parsing exceeded the 120s wall-clock limit." }`.
 
 #### `GET /api/v1/analyses/{id}/result`
-- Returns `200 OK` only when `status == "done"`; returns `409 Conflict` (`ANALYSIS_NOT_READY`) while processing; `422` / `409` if `failed`; `410 Gone` if expired; `404 Not Found` if unknown.
+- Returns `200 OK` only when `status == "done"`; returns `409 Conflict` (`ANALYSIS_NOT_READY`) while processing; `422` (`ANALYSIS_FAILED`) if it failed; `410 Gone` if expired; `404 Not Found` if unknown.
 - **Example Result JSON (`200 OK`)**:
 ```json
 {
@@ -756,6 +781,10 @@ stateDiagram-v2
       "key": "198.51.100.20:443>192.0.2.10:54321",
       "severity": "medium",
       "title": "TCP Retransmissions on 198.51.100.20:443 -> 192.0.2.10:54321",
+      "first_ts": 1735492503.41,
+      "last_ts": 1735492514.22,
+      "count": 18,
+      "evidence_truncated": false,
       "evidence": {
         "retransmitted_segments": 18,
         "total_data_segments": 450,
@@ -771,6 +800,10 @@ stateDiagram-v2
       "key": "192.0.2.10|api.example.test|SERVFAIL",
       "severity": "high",
       "title": "DNS SERVFAIL for api.example.test from 192.0.2.10",
+      "first_ts": 1735492501.05,
+      "last_ts": 1735492507.12,
+      "count": 4,
+      "evidence_truncated": false,
       "evidence": {
         "client_ip": "192.0.2.10",
         "qname": "api.example.test",
@@ -784,6 +817,7 @@ stateDiagram-v2
       }
     }
   ],
+  "warnings": [],
   "explanation": {
     "source": "llm",
     "provider": "anthropic",
@@ -793,6 +827,7 @@ stateDiagram-v2
       {
         "type": "dns_failure",
         "key": "192.0.2.10|api.example.test|SERVFAIL",
+        "source": "llm",
         "plain_english": "Host 192.0.2.10 queried resolver 203.0.113.53 for api.example.test and received 4 SERVFAIL errors, indicating the upstream or authoritative DNS server failed to process the lookup.",
         "troubleshooting_steps": [
           "Query 203.0.113.53 directly using dig or drill for api.example.test to confirm reproducibility.",
@@ -806,11 +841,19 @@ stateDiagram-v2
 
 #### `DELETE /api/v1/analyses/{id}`
 - Requires header `X-Delete-Token: <delete_token>`.
+- Works in every state. The database row and the upload file are removed before the response, so the analysis is unreachable at once. A parse already running cannot be interrupted from here: it holds an open handle to the unlinked file until it ends or hits the time limit, and its result is discarded because every worker write requires the row to still exist with the same attempt number.
+- Cached LLM text holds only pseudonyms, is shared between analyses, and expires on its own schedule.
 - Returns `204 No Content` on deletion, `403 Forbidden` (`INVALID_DELETE_TOKEN`) on mismatch, `404 Not Found` if missing.
 
 #### `GET /api/v1/demos` and `POST /api/v1/demos/{name}`
 - `GET /api/v1/demos` returns `200 OK` with list of available synthetic demos (`name`, `title`, `description`, `expected_highlights`).
 - `POST /api/v1/demos/{name}` creates an analysis from the bundled synthetic `.pcap`/`.pcapng` and returns `202 Accepted` with the same shape as `POST /api/v1/analyses` (`404` if `{name}` does not exist).
+
+#### `GET /api/v1/config`
+- Returns `max_upload_bytes`, `max_packets`, `retention_days` and `llm_enabled` for the UI.
+
+#### Recovery
+- The `queued` row is written before the job is enqueued and is itself the record of intent. The janitor re-enqueues rows stuck in `queued`, fails rows stuck in an active state past the time limit, and deletes upload files that no active row refers to.
 
 #### Health Endpoints
 - `GET /healthz`: Liveness probe; returns `200 OK` `{ "status": "ok" }` when the FastAPI process is alive.
@@ -851,7 +894,7 @@ In-job failure codes surfaced in `GET /api/v1/analyses/{id}` when `status == "fa
 2. **`uploading`**: Client-side upload progress bar (`0–100%`) with Cancel button; enforces client-side size pre-check against advertised max size.
 3. **`processing`** (on `/analyses/:id`): Polls `GET /api/v1/analyses/{id}` every ~1 s; displays step indicator (`Queued -> Parsing -> Detecting -> Explaining`), progress bar (`percent`), stage label, and `aria-live="polite"` updates.
 4. **`done`**: Full dashboard:
-   - **Header & Actions**: Filename, capture duration, expiration timestamp, Copy Link button, and Delete Analysis button (using `delete_token` from `localStorage` if present, or prompt to paste token if opened on another browser).
+   - **Header & Actions**: Filename from `localStorage` (or "Shared analysis" when opened elsewhere), capture duration, expiration timestamp, Copy Link button, and Delete Analysis button (using `delete_token` from `localStorage` if present, or prompt to paste token if opened on another browser).
    - **Truncation Banner** (conditional): Shown whenever any `truncation.*_truncated` flag is `true`.
    - **KPI Summary Strip**: Packets parsed, total wire bytes, duration, and finding count badges by severity (`High`, `Medium`, `Low`).
    - **Protocol Breakdown**: Horizontal bar chart + accessible tabular breakdown (protocol, layer, packets, bytes, `%`).
@@ -878,7 +921,7 @@ Detector correctness is verified offline using an automated synthetic evaluation
      ]
    }
    ```
-2. **Exact-Match Scoring**: A predicted finding is a True Positive (TP) iff `(finding.type, finding.key)` matches an entry in `expected_findings` verbatim. Any extra pair is a False Positive (FP); any missing expected pair is a False Negative (FN).
+2. **Exact-Match Scoring**: Scoring uses the engine's findings before the API cap of 200. A predicted finding is a True Positive (TP) iff `(finding.type, finding.key)` matches an entry in `expected_findings` verbatim. Any extra pair is a False Positive (FP); any missing expected pair is a False Negative (FN).
 3. **Metrics Reported**:
    - **Per-type** Precision, Recall, and F1 across all fixtures.
    - **Micro-averaged** Precision, Recall, and F1 across all `(type, key)` predictions.
@@ -901,7 +944,7 @@ All test captures, bundled demo captures, documentation examples, and screenshot
   - (`0.0.0.0` allowed only where required for RFC 5227 ARP probe tests.)
 - **IPv6**: Exclusively RFC 3849 documentation prefix:
   - `2001:db8::/32`
-  - (Protocol-mandated link-local `fe80::/10` or multicast `ff02::/16` only when testing protocol mechanics such as mDNS/LLMNR exclusion.)
+  - (Exceptions in dedicated fixtures only: link-local `fe80::/10`, and the multicast addresses `224.0.0.251`, `224.0.0.252`, `ff02::fb`, `ff02::1:3` for mDNS/LLMNR exclusion.)
 - **MAC Addresses**: Exclusively RFC 7042 documentation unicast range:
   - `00:00:5E:00:53:00` through `00:00:5E:00:53:FF` (formatted lowercase `00:00:5e:00:53:xx`)
   - (Plus standard broadcast `ff:ff:ff:ff:ff:ff` and `00:00:00:00:00:00` where protocol-mandated by Ethernet/ARP.)
@@ -910,18 +953,9 @@ All test captures, bundled demo captures, documentation examples, and screenshot
 
 ---
 
-## 12. Deviations from the Brief
+## 12. Choices Made Where the Brief Was Open
 
-No deviations from the fixed architecture decisions or detection rules in the brief were required. Where the brief asked the specification to select a concrete threshold or disambiguating rule, the following exact choices were locked in:
-
-1. **`tcp_retransmission` port-mirroring guard**: Exact match on same directional 4-tuple, `effective_ts - prev_effective_ts <= 0.002 s`, IPv4 `ip_id` (when IPv4), `ttl_or_hop_limit`, `tcp_flags`, `seq`, `tcp_payload_len`, and `tcp_checksum`.
-2. **`tcp_zero_window` trigger**: `zero_window_count >= 2` OR `max_duration_s >= 0.1 s` (on non-SYN, non-RST segments) so a single sub-100ms transient hiccup does not trigger while persistent stalls do.
-3. **`arp_spoofing` rule**: Attacker MAC claims `>= 2` contested `(vlan_ctx, ip)` pairs (also claimed by another MAC on the same `vlan_ctx`) and sends `>= 3` unsolicited ARP replies (no matching ARP request within the prior `2.0 s`) on those contested IPs.
-4. **`vlan_double_tag`**: Key `"<outer_vid>><inner_vid>"`, trigger on `>= 1` frame with outer `0x8100` and inner `0x8100`.
-5. **`vlan_mismatch` router-on-a-stick exemption**: Exempts MACs that possess exclusive per-VLAN source IPs on `>= 2` VLAN contexts unless the overlapping IP appeared in ARP on `>= 2` VLAN contexts, preventing false positives when a trunked gateway routes external WAN IPs onto multiple VLANs.
-6. **`vlan_reserved_id`**: Key `"4095"`, trigger on `>= 1` frame carrying VID `4095` (`0xFFF`) in any 802.1Q/802.1ad tag.
-7. **Timestamp monotonicity**: Out-of-order timestamps are clamped to `prev_effective_ts` in capture order rather than buffering/re-sorting up to `1,000,000` packets, preserving O(1)-memory streaming and packet sequence order while reporting `out_of_order_timestamps`.
-8. **Packet limit overflow**: Captures exceeding `MAX_PACKETS` (default `1,000,000`) are truncated at `1,000,000` packets with `packets_truncated = true` disclosed in the result rather than failing the upload.
+The first draft fixed the thresholds the brief left open: the 2 ms mirror window, the zero-window trigger (two advertisements or 100 ms), the spoofing thresholds (two contested addresses, three unsolicited replies), the key formats of the VLAN findings, clamping of backward timestamps, and truncation above the packet limit. Section 6 holds the current wording of each.
 
 ---
 
@@ -940,3 +974,13 @@ Changes made by the architect (Claude) to the first draft (Gemini). Sections abo
 | Protocol percentages | Undefined across layers | Per-layer rule in 7.1 | The totals could not be tested otherwise. |
 
 Answers to the draft's open questions: captures above the packet limit are truncated and disclosed; the router-on-a-stick case with no local-subnet traffic is an accepted, documented blind spot; demos use the normal pipeline and retention.
+
+### 13.1 Changes After Independent Review
+
+GPT reviewed the document before any code was written and raised 15 points. The sections above include the outcome. Three were resolved differently from the reviewer's proposal:
+
+| Point | Reviewer proposed | Decision | Reason |
+| --- | --- | --- | --- |
+| Parser isolation between jobs | Per-job PID and mount namespaces and a cgroup | The parser gets no upload mount. The worker opens the file and passes the read-only descriptor over the socket. The supervisor is PID 1 and kills every other process after each job. | Creating namespaces needs privileges the container should not hold. Passing one descriptor removes access to other files altogether. |
+| Detector state overflow | Discard all output of that detector | Discard only findings that depend on absence (7.2) | Counted events did happen, and hiding them helps nobody. |
+| Deletion during a parse | Wait for the job to stop | Return at once and discard the late result | The data is already unreachable, and the wait could last up to the parse limit. |
