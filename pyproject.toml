@@ -23,6 +23,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py314"
+src = ["engine/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "RUF", "PTH", "C4", "PERF"]
