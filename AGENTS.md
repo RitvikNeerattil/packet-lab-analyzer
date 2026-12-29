@@ -22,7 +22,7 @@ guessing silently.
 
     uv sync --all-packages
     uv run ruff check . && uv run ruff format --check .
-    uv run mypy engine
+    uv run mypy engine testgen
     uv run pytest
 
 ## Commits

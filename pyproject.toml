@@ -8,7 +8,7 @@ requires-python = ">=3.14"
 package = false
 
 [tool.uv.workspace]
-members = ["engine"]
+members = ["engine", "testgen"]
 
 [dependency-groups]
 dev = [
@@ -23,7 +23,7 @@ dev = [
 [tool.ruff]
 line-length = 100
 target-version = "py314"
-src = ["engine/src"]
+src = ["engine/src", "testgen/src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "RUF", "PTH", "C4", "PERF"]
@@ -31,6 +31,7 @@ select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "RUF", "PTH", "C4", "PERF"]
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["S101", "S105", "S106", "S311"]
 "tools/**" = ["S311"]
+"testgen/**" = ["S311"] # seeded randomness is the point
 
 [tool.mypy]
 python_version = "3.14"
