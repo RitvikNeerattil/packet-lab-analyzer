@@ -71,17 +71,21 @@ DNS = {
 }
 
 TRAPS = {
-    "coldStart": "The device reports that it restarted and its configuration may have changed.",
-    "warmStart": "The device reports that it restarted with its configuration unchanged.",
+    "coldStart": "The SNMP agent reports that it restarted and its configuration may have changed.",
+    "warmStart": "The SNMP agent reports that it restarted with its configuration unchanged.",
     "linkDown": "The device reports that one of its interfaces went down.",
     "linkUp": "The device reports that one of its interfaces came up.",
     "authenticationFailure": "The device reports an SNMP request with wrong credentials.",
     "egpNeighborLoss": "The device reports that it lost an EGP routing neighbour.",
     "unknown": "The trap could not be identified.",
 }
+RESTART_STEP = (
+    "Check the device's uptime and log to see whether the whole device or only its SNMP agent "
+    "restarted, and why."
+)
 TRAP_STEPS = {
-    "coldStart": "Check the device's uptime and log for the cause of the restart.",
-    "warmStart": "Check the device's uptime and log for the cause of the restart.",
+    "coldStart": RESTART_STEP,
+    "warmStart": RESTART_STEP,
     "linkDown": "Check the interface status and log on the device, then the cable and the far end.",
     "linkUp": "Check the device's log for a matching link failure and how often it repeats.",
     "authenticationFailure": "Find out which system polls this device with an old or wrong "
@@ -110,10 +114,11 @@ def explain(finding: Finding) -> tuple[str, list[str]]:
         case RetransmissionFinding(evidence=e):
             source, target = (endpoint(*end) for end in finding.ends())
             return (
-                f"{source} had to send data to {target} again: "
+                f"{source} sent data to {target} that it had already sent before: "
                 f"{_many(e.retransmitted_segments, 'segment')} out of {e.total_data_segments:,} "
-                f"({100 * e.retransmission_rate:.1f}%). Packets or their acknowledgements are "
-                "getting lost or arrive too late, which slows this connection down.",
+                f"({100 * e.retransmission_rate:.1f}%). The usual reason is that packets or "
+                "their acknowledgements were lost or arrived late, which can slow a connection "
+                "down.",
                 [
                     "Check the interfaces along the path for errors, discards and a duplex "
                     "mismatch.",
@@ -126,11 +131,11 @@ def explain(finding: Finding) -> tuple[str, list[str]]:
             source, target = (endpoint(*end) for end in finding.ends())
             end = " It had not recovered when the capture ended." if e.unrecovered_at_end else ""
             return (
-                f"{source} told {target} to stop sending because its receive buffer was full. "
+                f"{source} told {target} to stop sending because it had no room for more data. "
                 f"This happened in {_many(e.episodes, 'episode')} with a total of "
                 f"{e.total_duration_s:.2f} seconds, the longest {e.max_duration_s:.2f}.{end} "
-                "The network delivered the data; the application on the receiving host did not "
-                "read it fast enough.",
+                "The most common cause is an application on the receiving host that reads its "
+                "data too slowly. A fault in the network is less likely.",
                 [
                     f"Check CPU, memory and disk load on the host of {source}.",
                     "Find out what the receiving application was doing, for example waiting for "
@@ -186,9 +191,10 @@ def explain(finding: Finding) -> tuple[str, list[str]]:
                 f"{e.attacker_mac} claimed addresses that other devices also claim "
                 f"({_list(e.contested_ips)}) and sent "
                 f"{_many(e.unsolicited_reply_count, 'ARP reply', 'ARP replies')} "
-                "that nobody had asked for. This is the pattern of ARP spoofing, where a device "
-                "puts itself between others to read or change their traffic. Some failover and "
-                "proxy setups look similar.",
+                "without a matching request in the capture. This is the pattern of ARP "
+                "spoofing, where a device puts itself between others to read or change their "
+                "traffic. Some failover and proxy setups look similar, and so does a capture "
+                "that missed the requests.",
                 [
                     f"Find the switch port of {e.attacker_mac} and identify the device. Isolate "
                     "it if it is unknown.",
@@ -213,9 +219,9 @@ def explain(finding: Finding) -> tuple[str, list[str]]:
         case VlanMismatchFinding(evidence=e):
             places = _list([_vlan(v) for v in e.vlan_contexts])
             return (
-                f"{e.mac} used the same addresses ({_list(e.overlapping_ips)}) in {places}. A "
-                "device normally appears in one VLAN per address, so a port or trunk may carry "
-                "the wrong VLAN.",
+                f"{e.mac} appeared in {places}, and used {_list(e.overlapping_ips)} in more "
+                "than one of them. A device normally uses an address in only one VLAN, so a port "
+                "or trunk may carry the wrong VLAN.",
                 [
                     "Check the VLAN and native VLAN settings at both ends of the trunks involved.",
                     f"Check the configuration of the switch port where {e.mac} is connected.",

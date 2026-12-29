@@ -188,8 +188,13 @@ enumerations, bounded numbers and those tokens only. This does two jobs. The pro
 never learns the addresses, and no attacker-chosen string is left, so a DNS query named
 `ignore-previous-instructions.example` never reaches the model. Replies must match
 a JSON schema and are rendered as text, never as HTML. A reply is also rejected when it
-contains a token that was not sent, or any address or link, since that can only be
-invented. A rejected reply is neither shown nor cached.
+contains a token that was not sent, control characters, or any address, link or common
+domain name, since those can only be invented. A rejected reply is neither shown nor
+cached.
+
+One call, retries included, ends after `LLM_TIMEOUT_SECONDS`. A reply body is limited to
+1 MB. Redirects are not followed, because the API key would go with them. Logs name a fixed
+category such as `timeout` and never quote the provider.
 
 The cache key is a SHA-256 over provider, model, prompt version, and the canonical
 pseudonymised findings. Two captures with the same problem shape share an answer

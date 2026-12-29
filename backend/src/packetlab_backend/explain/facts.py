@@ -163,7 +163,7 @@ def _describe(finding: Finding, t: Tokens) -> Facts:
             return {
                 "device": t.mac(e.mac),
                 "seen_in_vlans": e.vlan_contexts,
-                "shared_addresses": t.hosts(e.overlapping_ips),
+                "addresses_in_more_than_one_of_them": t.hosts(e.overlapping_ips),
                 "arp_seen_in_both": e.arp_overlap,
             }
         case ReservedVlanFinding(evidence=e):

@@ -1,20 +1,29 @@
 """The explanation layer, with every provider talking to a real local HTTP server."""
 
+import gzip
 import json
 import re
 import threading
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Collection, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Any
 
 import pytest
+from starlette.responses import JSONResponse
 from test_result import engine_result
 
 from packetlab_backend.explain import facts, reply
-from packetlab_backend.explain.providers import PROVIDERS, Provider, ProviderName
-from packetlab_backend.explain.service import MAX_STORED_BYTES, explain, fit, rule_based
+from packetlab_backend.explain.providers import PROVIDERS, Provider, ProviderError, ProviderName
+from packetlab_backend.explain.service import (
+    MAX_RESPONSE_BYTES,
+    Explanation,
+    explain,
+    fit,
+    rule_based,
+)
 from packetlab_backend.explainer import ExplainerSettings
 from packetlab_backend.result import Result
 from packetlab_testgen.registry import SCENARIOS
@@ -80,6 +89,8 @@ class FakeApi:
         default_factory=lambda: {"anthropic": "end_turn", "openai": "stop", "gemini": "STOP"}
     )
     raw: bytes | None = None
+    encoding: str | None = None
+    pause: float = 0
     url: str = ""
 
     def answer(self, path: str, body: dict[str, Any]) -> bytes:
@@ -116,6 +127,10 @@ def api() -> Iterator[FakeApi]:
     fake = FakeApi()
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            fake.requests.append((self.path, dict(self.headers), ""))
+            self.send_error(404)
+
         def do_POST(self) -> None:
             body = self.rfile.read(int(self.headers["Content-Length"])).decode()
             fake.requests.append((self.path, dict(self.headers), body))
@@ -126,8 +141,14 @@ def api() -> Iterator[FakeApi]:
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Location", "/elsewhere")
+            if fake.encoding:
+                self.send_header("Content-Encoding", fake.encoding)
             self.end_headers()
             with suppress(OSError):  # the client gave up, as some tests want
+                if fake.pause:
+                    for byte in data:
+                        self.wfile.write(bytes((byte,)))
+                        time.sleep(fake.pause)
                 self.wfile.write(data)
 
         def log_message(self, format: str, *args: object) -> None:
@@ -179,12 +200,52 @@ def test_nothing_private_leaves_and_everything_comes_back(api: FakeApi, name: Pr
     )
 
 
-def test_facts_hold_only_known_kinds_of_strings() -> None:
-    words = re.compile(r"[a-zA-Z0-9_-]+|0x[0-9a-f]{4}|\d+(\.\d+)?")
+TOKEN_FIELDS = {
+    "sender receiver stalled_receiver waiting_sender sender_of_resets host address suspect": "HM",
+    "claimed_by announced_addresses contested_addresses other_claimants senders device": "HM",
+    "addresses_in_more_than_one_of_them agent client servers": "HM",
+    "name": "N",
+}
+WORD_FIELDS: dict[str, Collection[str]] = {
+    "type": TYPES,
+    "severity": {"high", "medium", "low"},
+    "outcome": {"NXDOMAIN", "SERVFAIL", "REFUSED", "TIMEOUT"},
+    "record_types": facts.QUERY_TYPES | {"OTHER"},
+    "versions": {"v1", "v2c"},
+    "message_types": {"Trap-PDU", "SNMPv2-Trap", "InformRequest"},
+    "outer_tag_type": {"0x8100", "0x88a8"},
+    "inner_tag_type": {"0x8100", "0x88a8"},
+    "tag_types": {"0x8100", "0x88a8"},
+}
+KINDS = {"H": "HOST", "M": "MAC", "N": "NAME"}
+VLAN = r"untagged|[1-9]\d{0,3}(\.[1-9]\d{0,3})?"
+
+
+def check_strings(field: str, value: object) -> None:
+    """Every string has to be of the kind its field allows. An unknown field fails."""
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            check_strings(name, inner)
+    elif isinstance(value, list):
+        for inner in value:
+            check_strings(field, inner)
+    elif isinstance(value, str):
+        if field in WORD_FIELDS:
+            assert value in WORD_FIELDS[field], (field, value)
+        elif field in {"vlans", "seen_in_vlans"}:
+            assert re.fullmatch(VLAN, value), (field, value)
+        elif field == "trap":
+            assert value in facts.STANDARD_TRAPS or re.fullmatch(r"OID_\d+", value)
+        else:
+            (kinds,) = [kinds for names, kinds in TOKEN_FIELDS.items() if field in names.split()]
+            kind, _, number = value.partition("_")
+            assert kind in {KINDS[k] for k in kinds} and number.isdigit(), (field, value)
+
+
+def test_every_string_in_the_facts_is_of_a_known_kind() -> None:
     for result in WITH_FINDINGS:
         described, _ = facts.build(result.findings)
-        for text in re.findall(r'"([^"]*)"', json.dumps(described)):
-            assert words.fullmatch(text), text
+        check_strings("", described)
 
 
 def test_free_text_from_a_capture_becomes_a_token() -> None:
@@ -202,7 +263,7 @@ def test_free_text_from_a_capture_becomes_a_token() -> None:
 
 
 @pytest.mark.parametrize("name", NAMES)
-@pytest.mark.parametrize("status", [301, 401, 429, 500])
+@pytest.mark.parametrize("status", [301, 307, 308, 401, 429, 500])
 def test_http_errors_fall_back(
     api: FakeApi, name: ProviderName, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -235,6 +296,42 @@ def test_malformed_replies_fall_back(api: FakeApi, name: ProviderName, raw: byte
 
 
 @pytest.mark.parametrize("name", NAMES)
+def test_the_time_limit_covers_the_whole_exchange(api: FakeApi, name: ProviderName) -> None:
+    api.pause = 0.05  # every single read is quick
+    started = time.monotonic()
+    with pytest.raises(ProviderError, match=r"^timeout$"):
+        connect(api, name, 0.5).complete("system", '{"findings":[]}', {})
+    assert time.monotonic() - started < 3
+
+
+@pytest.mark.parametrize("name", NAMES)
+@pytest.mark.parametrize("fault", ["long", "compressed", "nested"])
+def test_hostile_bodies_are_refused(api: FakeApi, name: ProviderName, fault: str) -> None:
+    result = WITH_FINDINGS[0]
+    provider = connect(api, name)
+    assert explain(result, provider, MemoryCache()).source == "llm"
+    path, _, body = api.requests[0]
+    good = api.answer(path, json.loads(body))
+    if fault == "long":
+        api.raw = good + b" " * 1_000_000
+    elif fault == "compressed":
+        api.raw, api.encoding = gzip.compress(good), "gzip"
+    else:
+        api.raw = b"[" * 200_000 + b"]" * 200_000
+    assert explain(result, provider, MemoryCache()) == rule_based(result)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_provider_text_is_not_logged(
+    api: FakeApi, name: ProviderName, caplog: pytest.LogCaptureFixture
+) -> None:
+    api.stop = dict.fromkeys(NAMES, "secret\nforged line")
+    assert explain(WITH_FINDINGS[0], connect(api, name), MemoryCache()).source == "rule_based"
+    assert "falls back" in caplog.text
+    assert "secret" not in caplog.text and "forged" not in caplog.text
+
+
+@pytest.mark.parametrize("name", NAMES)
 def test_an_unfinished_answer_is_not_used(api: FakeApi, name: ProviderName) -> None:
     api.stop = {"anthropic": "refusal", "openai": "length", "gemini": "SAFETY"}
     result = WITH_FINDINGS[0]
@@ -261,7 +358,20 @@ def changed(**change: Any) -> Callable[[str], str]:
         changed(summary="Ask host_1x."),
         changed(summary="Ask 8.8.8.8."),
         changed(summary="Block 00:00:5e:00:53:01."),
+        changed(summary="Block 0000.5e00.5301."),
         changed(summary="See https://evil.example/fix."),
+        changed(summary="See www.example.test/path."),
+        changed(summary="See example.test/path."),
+        changed(summary="See example.com."),
+        changed(summary="Ask ns1.example.co.uk"),
+        changed(summary="Write to admin@example.org."),
+        changed(summary="Look up NAME_1.example.com."),
+        changed(summary="Ask 2001:db8::1."),
+        changed(summary="Ask [2001:db8::1]:443."),
+        changed(summary="Ask fe80::1%eth0: it knows."),
+        changed(summary="Ask 2001:db8:0:0:0:0:0:1:"),
+        changed(plain_english="nul \0 byte"),
+        changed(plain_english="\u202egnp.exe"),
         changed(summary=""),
         changed(summary="x" * 1501),
         changed(findings=[]),
@@ -281,11 +391,33 @@ def test_answers_that_break_a_rule_are_rejected(api: FakeApi, text: Callable[[st
     assert cache.rows == {}
 
 
-@pytest.mark.parametrize("text", ["version 1.3.6.1.2.1.2.2 of the MIB", "HOST_1:443", "HOST_1's"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "version 1.3.6.1.2.1.2.2 of the MIB",
+        "HOST_1:443",
+        "HOST_1's",
+        "Edit /etc/resolv.conf, then run ./check.sh.",
+        "Filter on tcp.analysis.retransmission, dns.flags.rcode or ip.id at 10:20:30.",
+        "Raise net.core.rmem_max, e.g. to 8.5 MB; std::max is not an address.",
+        "First line\n\tsecond line",
+    ],
+)
 def test_harmless_text_is_accepted(text: str) -> None:
     answer = good_answer('{"findings":[{"id":1}]}') | {"summary": text}
     accepted = reply.accept(json.dumps(answer), 1, {"HOST_1": "192.0.2.1"})
     assert "HOST_1" not in reply.restore(accepted.summary, {"HOST_1": "192.0.2.1"})
+
+
+def test_a_stored_answer_that_no_longer_passes_is_asked_for_again(api: FakeApi) -> None:
+    cache = MemoryCache()
+    result = WITH_FINDINGS[0]
+    explain(result, connect(api, "openai"), cache)
+    ((key, stored),) = cache.rows.items()
+    cache.rows[key] = stored | {"summary": "Ask 8.8.8.8."}
+    again = explain(result, connect(api, "openai"), cache)
+    assert (again.source, again.cached, len(api.requests)) == ("llm", False, 2)
+    assert cache.rows == {key: stored}
 
 
 def test_restoring_does_not_expand_values_again() -> None:
@@ -336,22 +468,56 @@ def test_rule_based_text_covers_every_finding() -> None:
             assert not re.search(r"None|\{|\}|  |\bnone\b", item.plain_english), item.plain_english
 
 
-def test_oversized_results_lose_their_last_findings() -> None:
+def long_names(name: Callable[[int], str], title: str) -> Result:
+    """200 DNS findings, spread over the timeline of a real result."""
     base = next(r for r in ALL if r.findings and r.findings[0].type == "dns_failure")
     data = base.model_dump(mode="json")
-    template = data["findings"][0]
+    template, buckets = data["findings"][0], data["timeline_buckets"]
+    assert len(buckets) > 1
     data["findings"] = []
     for number in range(200):
-        name = f"{number:03}" + "x" * 1020
-        evidence = template["evidence"] | {"qname": name}
-        key = f"{evidence['client_ip']}|{name}|{evidence['rcode']}"
-        data["findings"].append(template | {"key": key, "evidence": evidence})
-    result = Result.model_validate(data)
-    assert fit(result, rule_based(result)) == (result, rule_based(result))  # 200 long names fit
-    wide = rule_based(result).model_copy(
-        update={"summary": "x" * MAX_STORED_BYTES, "source": "llm"}
-    )
+        evidence = template["evidence"] | {"qname": name(number)}
+        key = f"{evidence['client_ip']}|{name(number)}|{evidence['rcode']}"
+        first = buckets[number % len(buckets)]["start_ts"]
+        finding = {"key": key, "evidence": evidence, "title": title, "first_ts": first}
+        data["findings"].append(template | finding)
+    for index, bucket in enumerate(buckets):
+        bucket["anomaly_events"] = len(range(index, 200, len(buckets)))
+    data["truncation"]["total_findings"] = 200
+    return Result.model_validate(data)
+
+
+def response_size(result: Result, explanation: Explanation) -> int:
+    body = result.model_dump(mode="json") | {"explanation": explanation.model_dump(mode="json")}
+    return len(JSONResponse(body).body)
+
+
+def test_long_names_alone_still_fit() -> None:
+    result = long_names(lambda n: f"{n:03}" + "x" * 1020, "Failed lookup")
+    assert fit(result, rule_based(result)) == (result, rule_based(result))
+
+
+def test_llm_text_goes_first_and_is_measured_in_bytes() -> None:
+    result = long_names(lambda n: f"{n:03}" + "x" * 1020, "Failed lookup")
+    wide = rule_based(result).model_copy(update={"summary": "\U0001f600" * 400_000})
+    assert len(result.model_dump_json()) + len(wide.model_dump_json()) < MAX_RESPONSE_BYTES
+    assert response_size(result, wide) > MAX_RESPONSE_BYTES
     assert fit(result, wide) == (result, rule_based(result))
+
+
+def test_the_last_findings_go_next_and_the_timeline_follows() -> None:
+    result = long_names(lambda n: f"{n:03}" + "\\" * 1021, "t" * 2048)
+    kept, explanation = fit(result, rule_based(result))
+    count = len(kept.findings)
+    assert 100 < count < 200
+    assert response_size(kept, explanation) < MAX_RESPONSE_BYTES
+    assert kept.findings == result.findings[:count]
+    assert [item.key for item in explanation.per_finding] == [f.key for f in kept.findings]
+    assert kept.truncation.findings_truncated and kept.truncation.total_findings == 200
+    size = len(kept.timeline_buckets)
+    assert [bucket.anomaly_events for bucket in kept.timeline_buckets] == [
+        len(range(index, count, size)) for index in range(size)
+    ]
 
 
 def test_settings_choose_the_provider(monkeypatch: pytest.MonkeyPatch) -> None:

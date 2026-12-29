@@ -1,7 +1,7 @@
 """The explain job against a real database."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -26,10 +26,15 @@ class FakeProvider:
     name: ProviderName = "gemini"
     model = "fake"
     calls = 0
+    summary: str | None = None
+    meanwhile: Callable[[], None] | None = None
 
     def complete(self, system: str, user: str, schema: dict[str, Any]) -> str:
         self.calls += 1
-        return json.dumps(good_answer(user))
+        if self.meanwhile:
+            self.meanwhile()
+        answer = good_answer(user)
+        return json.dumps(answer | {"summary": self.summary or answer["summary"]})
 
 
 @pytest.fixture
@@ -101,9 +106,52 @@ def test_an_old_attempt_changes_nothing(engine: Engine, fake: FakeProvider) -> N
     assert fake.calls == 0
 
 
-def test_a_deleted_analysis_stays_deleted(engine: Engine, fake: FakeProvider) -> None:
-    explainer.job(uuid4().hex, 2)
-    assert fake.calls == 0
+def test_an_analysis_deleted_during_the_call_stays_deleted(
+    engine: Engine, fake: FakeProvider
+) -> None:
+    id = add(engine)
+
+    def remove() -> None:
+        with engine.begin() as conn:
+            conn.execute(delete(analyses).where(analyses.c.id == id))
+
+    fake.meanwhile = remove
+    explainer.job(id, 2)
+    assert fake.calls == 1
+    with engine.connect() as conn:
+        assert conn.scalar(select(analyses.c.id).where(analyses.c.id == id)) is None
+
+
+def expire(engine: Engine, id: str) -> None:
+    past = datetime.now(UTC) - timedelta(seconds=1)
+    with engine.begin() as conn:
+        conn.execute(update(analyses).where(analyses.c.id == id).values(expires_at=past))
+
+
+def test_an_analysis_that_expires_during_the_call_is_not_finished(
+    engine: Engine, fake: FakeProvider
+) -> None:
+    id = add(engine)
+    fake.meanwhile = lambda: expire(engine, id)
+    explainer.job(id, 2)
+    assert (fake.calls, load(engine, id).status) == (1, "explaining")
+
+
+def test_an_expired_analysis_is_not_sent_anywhere(engine: Engine, fake: FakeProvider) -> None:
+    id = add(engine)
+    expire(engine, id)
+    explainer.job(id, 2)
+    assert (fake.calls, load(engine, id).status) == (0, "explaining")
+
+
+def test_an_answer_postgres_cannot_store_does_not_fail_the_analysis(
+    engine: Engine, fake: FakeProvider
+) -> None:
+    id = add(engine)
+    fake.summary = "nul \0 byte"
+    explainer.job(id, 2)
+    row = load(engine, id)
+    assert (row.status, row.explanation["source"]) == ("done", "rule_based")
 
 
 def test_a_broken_result_fails_the_analysis_quietly(

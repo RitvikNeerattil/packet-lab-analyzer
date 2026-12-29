@@ -1,7 +1,7 @@
 """One small adapter per LLM API. Each takes a prompt and returns the JSON text of the answer."""
 
-import json
-from collections.abc import Callable
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Literal, Protocol
 
 import anthropic
@@ -9,6 +9,7 @@ import httpx2
 
 MAX_REPLY_BYTES = 1_000_000
 MAX_TOKENS = 16_000
+STOPS = frozenset(("refusal", "max_tokens", "schema_enforcement_failed"))
 
 type ProviderName = Literal["anthropic", "openai", "gemini"]
 
@@ -24,18 +25,83 @@ class Provider(Protocol):
     def complete(self, system: str, user: str, schema: dict[str, Any]) -> str: ...
 
 
+class _Limited(httpx2.AsyncByteStream):
+    """A response body that ends the request when it grows too large."""
+
+    def __init__(self, inner: httpx2.AsyncByteStream) -> None:
+        self.inner = inner
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        received = 0
+        async for chunk in self.inner:
+            received += len(chunk)
+            if received > MAX_REPLY_BYTES:
+                raise ProviderError("reply too large")
+            yield chunk
+
+    async def aclose(self) -> None:
+        await self.inner.aclose()
+
+
+async def _limit(response: httpx2.Response) -> None:
+    # Compression is not asked for. Refusing it keeps the received size equal to the real one.
+    if response.headers.get("content-encoding", "identity").lower() != "identity":
+        raise ProviderError("compressed reply")
+    if isinstance(response.stream, httpx2.AsyncByteStream):
+        response.stream = _Limited(response.stream)
+
+
+def _call[T](work: Callable[[httpx2.AsyncClient], Awaitable[T]], timeout: float) -> T:
+    """Run one exchange, retries included, within `timeout` seconds.
+
+    Redirects are not followed, since they would carry the key to another server. The body is
+    hostile input for the SDK too, so any error it causes means "no usable answer".
+    """
+
+    async def bounded() -> T:
+        client = httpx2.AsyncClient(
+            timeout=timeout,
+            follow_redirects=False,
+            headers={"Accept-Encoding": "identity"},
+            event_hooks={"response": [_limit]},
+        )
+        async with asyncio.timeout(timeout), client:
+            return await work(client)
+
+    try:
+        return asyncio.run(bounded())
+    except ProviderError:
+        raise
+    except TimeoutError, httpx2.TimeoutException, anthropic.APITimeoutError:
+        raise ProviderError("timeout") from None
+    except anthropic.APIStatusError as exc:
+        raise ProviderError(f"http {exc.status_code}") from None
+    except httpx2.HTTPError, anthropic.APIConnectionError:
+        raise ProviderError("connection") from None
+    except Exception:
+        raise ProviderError("malformed reply") from None
+
+
 class Anthropic:
     name: ProviderName = "anthropic"
 
     def __init__(self, model: str, key: str, base_url: str | None, timeout: float) -> None:
         self.model = model
-        self._client = anthropic.Anthropic(
-            api_key=key, base_url=base_url, timeout=timeout, max_retries=1
-        )
+        self._key = key
+        self._base_url = base_url
+        self._timeout = timeout
 
     def complete(self, system: str, user: str, schema: dict[str, Any]) -> str:
-        try:
-            reply = self._client.messages.create(
+        async def ask(http: httpx2.AsyncClient) -> str:
+            client = anthropic.AsyncAnthropic(
+                api_key=self._key,
+                base_url=self._base_url,
+                timeout=self._timeout,
+                max_retries=1,
+                http_client=http,
+                default_headers={"Accept-Encoding": "identity"},
+            )
+            reply = await client.messages.create(
                 model=self.model,
                 max_tokens=MAX_TOKENS,
                 system=system,
@@ -45,38 +111,22 @@ class Anthropic:
                     "format": {"type": "json_schema", "schema": schema},
                 },
             )
-            # Other stops: refusal, max_tokens, schema_enforcement_failed.
             if reply.stop_reason != "end_turn":
-                raise ProviderError(f"stopped: {reply.stop_reason}")
+                known = reply.stop_reason in STOPS
+                raise ProviderError(f"stopped: {reply.stop_reason if known else 'other'}")
             return "".join(block.text for block in reply.content if block.type == "text")
-        except anthropic.APITimeoutError:
-            raise ProviderError("timeout") from None
-        except anthropic.APIStatusError as exc:
-            raise ProviderError(f"http {exc.status_code}") from None
-        except anthropic.APIError:
-            raise ProviderError("connection") from None
-        except ValueError, TypeError, AttributeError:  # the SDK does not check the body's shape
-            raise ProviderError("malformed reply") from None
+
+        return _call(ask, self._timeout)
 
 
 def _post(url: str, headers: dict[str, str], body: dict[str, Any], timeout: float) -> Any:
-    """Send JSON and read JSON. Bounded in size, and redirects are not followed."""
-    received = bytearray()
-    try:
-        with httpx2.stream("POST", url, headers=headers, json=body, timeout=timeout) as response:
-            if response.status_code != 200:
-                raise ProviderError(f"http {response.status_code}")
-            for chunk in response.iter_bytes():
-                received += chunk
-                if len(received) > MAX_REPLY_BYTES:
-                    raise ProviderError("reply too large")
-        return json.loads(received)
-    except httpx2.TimeoutException:
-        raise ProviderError("timeout") from None
-    except httpx2.HTTPError:
-        raise ProviderError("connection") from None
-    except ValueError:
-        raise ProviderError("malformed reply") from None
+    async def ask(client: httpx2.AsyncClient) -> Any:
+        response = await client.post(url, headers=headers, json=body)
+        if response.status_code != 200:
+            raise ProviderError(f"http {response.status_code}")
+        return response.json()
+
+    return _call(ask, timeout)
 
 
 class OpenAICompatible:
