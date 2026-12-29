@@ -162,17 +162,18 @@ This section defines the normative contract between the **detector implementatio
 - **IPv6**: Lowercase RFC 5952 compressed form (e.g. `2001:db8::1`). When combined with a port in a flow key, enclose in square brackets: `[2001:db8::1]:443`.
 - **MAC address**: Lowercase colon-separated 6-octet hex (e.g. `00:00:5e:00:53:01`).
 - **VLAN ID (`vid`)**: 12-bit integer `0..4095`. VID `0` is a priority tag and is left out of `vlan_ctx` (6.1.6a).
-- **DNS query name (`qname`)**: ASCII/punycode lowercased with any single trailing dot stripped (e.g. `api.example.test`).
+- **DNS query name (`qname`)**: ASCII/punycode lowercased with any single trailing dot stripped (e.g. `api.example.test`). Inside a label, bytes outside `33..126` and the characters `.`, `|` and `\` are written as `\DDD` (decimal, RFC 1035), so a key can always be taken apart again.
 - **Finding uniqueness**: At most **one finding per distinct `(type, key)` pair** per capture.
 
 #### 6.1.2 Truncated Frames (`snaplen`)
 - Each packet has wire length `orig_len` (`wirelen`) and captured length `cap_len` (`caplen`).
 - Byte counters (summary, protocols, talkers, conversations, timeline buckets) use `orig_len`.
 - Bounds check before decoding every header:
-  - If `cap_len` truncates an Ethernet header (`< 14` bytes, or `< 18` with 802.1Q tag), skip the frame for all L2+ detectors.
+  - If `cap_len` truncates an Ethernet header (`< 14` bytes, or `< 18` with 802.1Q tag), skip the frame for all L2+ detectors. A complete first tag in front of an incomplete second one is still inspected (6.1.6a).
   - If `cap_len` truncates the IPv4 header (`< l3_off + 20` or `< l3_off + ihl*4`) or IPv6 base header (`< l3_off + 40`) or an IPv6 extension header, skip L3+ detectors for that frame.
   - If `cap_len` truncates the L4 header (TCP `< l4_off + 20` or `< l4_off + tcp_data_offset`; UDP `< l4_off + 8`; ARP `< l3_off + 28`), skip L4/ARP detectors for that frame.
   - **Crucial rule for TCP payload length**: Compute `tcp_payload_len` from the IP length field (`ipv4.total_len - ihl*4 - tcp_data_offset` or `ipv6.payload_len - ext_hdrs_len - tcp_data_offset`), **never** from `cap_len`. A TCP data packet whose payload was truncated by `snaplen` still has its full header `seq` and `tcp_payload_len > 0` and participates normally in `tcp_retransmission` and `tcp_zero_window`.
+  - An IPv4 `total_len` of `0` means `orig_len - l3_off`. Hosts with segmentation offload write it into captures of their own large packets.
   - For L7 (DNS, SNMP): if `cap_len < l7_end` (or Scapy raises/truncates the L7 layer), skip L7 decoding for that frame.
 
 #### 6.1.3 IPv4 Fragmentation and IPv6 Fragment Extension Header
@@ -193,7 +194,7 @@ This section defines the normative contract between the **detector implementatio
 - A bare SYN (`SYN=1, ACK=0`) whose sequence number differs from the last bare SYN on that directional flow, or that is the first one seen, starts a **new connection**: sequence state is cleared in **both** directions. A repeated SYN with the same ISN keeps state.
 - A SYN-ACK whose sequence number differs from the last SYN-ACK in its direction clears sequence state in **its own direction only**.
 - Capture-level counters (`data_segments`, `retrans_segments`, zero-window totals) are never cleared, because the finding key is the 4-tuple.
-- An open zero-window episode is discarded when a new connection starts; it is not extended into the new connection.
+- An open zero-window episode is discarded, in both directions, when a new connection starts; it is not extended into the new connection. A SYN-ACK does not start a connection and leaves episodes alone.
 
 #### 6.1.6 Port-Mirroring Duplicate Guard (TCP)
 - A TCP packet is a capture-artifact copy if it matches the **immediately preceding decoded TCP packet on the same directional 4-tuple** on all of: `ip_id` (IPv4 only), TTL or hop limit, flags, `seq`, `ack`, window, checksum and `tcp_payload_len`, **and** the time between them is `<= 2 ms`.
@@ -630,6 +631,8 @@ Every table keyed by capture contents is bounded. These limits are shared by the
 
 When a table is full, new keys are ignored, existing keys keep updating, and `warnings` gains a stable code: `STATS_INCOMPLETE:<table>` or `DETECTOR_INCOMPLETE:<type>`. For statistics, `total_*` counts are then lower bounds.
 
+A capture whose last record or block is incomplete is analysed up to that point, and `warnings` gains `CAPTURE_CUT_SHORT`.
+
 Missing state can **hide** a finding, which the warning discloses. It must never **invent** one:
 
 - TCP state is allocated for both directions of a connection at once, so a tracked flow always has its peer's window and ACK state. Segments of untracked connections are ignored by the retransmission and zero-window detectors.
@@ -995,3 +998,20 @@ GPT reviewed the document before any code was written and raised 15 points. The 
 | Parser isolation between jobs | Per-job PID and mount namespaces and a cgroup | The parser gets no upload mount. The worker opens the file and passes the read-only descriptor over the socket. Each job is a freshly executed process under a seccomp filter. The supervisor is PID 1 and kills every other process after each job. | Creating namespaces needs privileges the container should not hold. Passing one descriptor removes access to other files altogether. |
 | Detector state overflow | Discard all output of that detector | Discard only findings that lost state could have invented (7.2) | Counted events did happen, and hiding them helps nobody. |
 | Deletion during a parse | Wait for the job to stop | Return at once and discard the late result | The data is already unreachable, and the wait could last up to the parse limit. |
+
+### 13.2 Ambiguities Settled After the First Measurement
+
+The test plan (Gemini) listed eight rules that could be read in two ways and kept its scenarios clear of them. The detectors (GPT) had to pick one reading of each. The architect (Claude) compared both and settled them. No detector had to change.
+
+| Rule | Settled reading |
+| --- | --- |
+| 6.1.5, bare SYN with a new ISN | Discards open zero-window episodes in both directions. |
+| 6.1.5, SYN-ACK with a new ISN | Clears sequence state in its own direction and leaves episodes alone. |
+| 6.1.2, incomplete second VLAN tag | The complete first tag is still inspected. |
+| `tcp_retransmission`, keep-alive before any payload | `max_seq_end` does not exist until payload was seen, so the segment counts as data. A SYN does not set it. |
+| `arp_gratuitous`, sender MAC all zeros or broadcast | Counted. Such an announcement is itself abnormal. The two claim-based detectors ignore it. |
+| `arp_spoofing`, gratuitous requests | Enter the request index like every other request. |
+| `vlan_mismatch`, "used in no other `vlan_ctx`" | Considers all ARP, IPv4 and IPv6 traffic of that MAC. |
+| `dns_failure`, mDNS and LLMNR group addresses | Excluded on every port, including 53. |
+
+Claude's review of the engine added three rules: IPv4 total length 0 (6.1.2), `CAPTURE_CUT_SHORT` (7.2) and escaped DNS labels (6.1.1).

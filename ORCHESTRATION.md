@@ -45,6 +45,13 @@ and a placeholder README), which had to exist before a pull request could.
 | 25 | 2026-12-29 | Security review of PR 4 | GPT | Check the seccomp filter and its tests | Not done: the GPT account reached its workspace spend cap before the review started. |
 | 26 | 2026-12-29 | Review of PR 5 (detectors) | Claude, separate context | Check every rule against the spec without telling the orchestrating Claude how the code works | Approved: 0 blocking, 5 non-blocking findings. |
 | 27 | 2026-12-29 | Scenario implementation | Claude | Build all 111 scenarios from Gemini's plan and the spec | Done and committed before any detector was run on them and before the author read detector code or its review. |
+| 28 | 2026-12-29 | Merge of PR 5 (detectors) | Claude | Merge after the separate-context approval | Merged. Its 5 non-blocking findings are open follow-ups. |
+| 29 | 2026-12-29 | Review of PR 6 (engine core) | Claude | Read all source and tests, corrupt valid files, run the full pipeline | Approved: 0 blocking, 5 non-blocking. About 220,000 corrupted files raised only the documented errors. Merged. |
+| 30 | 2026-12-29 | Review of PR 7 (capture generator) | Gemini | Judge every label against the spec alone | Approved: 0 blocking, 6 non-blocking. Gemini wrote its own decoder and evaluator and found no label mismatch in 888 split and 3,330 extra captures. Merged. |
+| 31 | 2026-12-29 | First accuracy measurement (PR 9) | Claude | Score GPT's detectors against the labelled captures | Development and held-out splits both scored 100% (held-out: 360 of 360 findings, 0 false positives). Claude then injected 394 single faults into the detectors: the suite noticed 207. Both figures are published together. Sent to Gemini for review. |
+| 32 | 2026-12-29 | Parser supervisor (PR 8, draft) | Claude | PID 1 server, job entry point, tests with hostile jobs | Three failed CI runs. Two were test mistakes. The third found a real bug: the capture descriptor reached the job twice, because Python's `recv_fds` ignores its flags. Fixed, 331 tests pass on CI. Not reviewed yet; waits for PR 4. |
+| 33 | 2026-12-29 | Second request for the security review of PR 4 | GPT | Same brief as before | Sent. The run had not started when this row was written. |
+| 34 | 2026-12-29 | Engine gaps and spec ambiguities (PR 10) | Claude | Fix the gaps found in the PR 6 review and settle the 8 ambiguities from Gemini's test plan | Three small changes to GPT's code. All 8 were settled the way GPT's detectors already behave. Needs review by another model. |
 
 ## Disagreements
 

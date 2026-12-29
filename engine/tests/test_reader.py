@@ -40,7 +40,12 @@ def test_ng(e: str) -> None:
     epb = block(6, pack(e + "5I", 0, 1, 7, 3, 44) + b"abc\0", e)
     simple = block(3, pack(e + "I", 4) + b"defg", e)
     old = block(2, pack(e + "HH4I", 0, 0, 0, 7, 4, 60) + b"test", e)
-    stream = section(e) + block(10, b"skip", e) + epb + simple + old + epb[:-1]
+    whole = section(e) + block(10, b"skip", e) + epb + simple + old
+    for tail, cut in ((b"", False), (epb[:-1], True), (epb[:6], True), (epb[:2], True)):
+        reader = Reader(BytesIO(whole + tail))
+        assert len(list(reader)) == 3
+        assert reader.cut_short == cut
+    stream = whole + epb[:-1]
     assert list(Reader(BytesIO(stream))) == [
         Frame(b"abc", 6294967303, 44),
         Frame(b"defg", 6294967303, 4),

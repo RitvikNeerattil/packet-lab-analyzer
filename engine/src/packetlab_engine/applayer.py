@@ -16,6 +16,13 @@ _STANDARD = {f"1.3.6.1.6.3.1.1.5.{i}": name for i, name in enumerate(_TRAPS, 1)}
 _EXCLUDED = {"224.0.0.251", "224.0.0.252", "ff02::fb", "ff02::1:3"}
 
 
+def _label(raw: bytes) -> str:
+    """Lowercase text. Bytes that would be ambiguous in a key become \\DDD (RFC 1035)."""
+    return "".join(
+        chr(c) if 32 < c < 127 and c not in b".|\\" else f"\\{c:03d}" for c in raw.lower()
+    )
+
+
 def _dns(data: bytes, limit: int) -> Dns | None:
     if len(data) < 12:
         return None
@@ -45,16 +52,14 @@ def _dns(data: bytes, limit: int) -> Dns | None:
             if n > 63 or size > limit or pos + 1 + n > len(data):
                 return None
             label = data[pos + 1 : pos + 1 + n]
-            if not label.isascii() or any(c < 33 or c >= 127 or c in b".|" for c in label):
-                return None
-            labels.append(label)
+            labels.append(_label(label))
             pos += n + 1
         else:
             return None
         if pos + 4 > len(data):
             return None
         (qtype,) = unpack_from("!H", data, pos)
-        name = b".".join(labels).lower().decode("ascii")
+        name = ".".join(labels)
     return Dns(tx, bool(flags & 0x8000), flags & 15, count, name, qtype)
 
 

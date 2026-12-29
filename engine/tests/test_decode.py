@@ -46,6 +46,16 @@ def test_snaplen() -> None:
     assert not decode(data[:14] + b"\x46" + data[15:34]).src_ip
 
 
+def test_zero_total_length_means_segmentation_offload() -> None:
+    data = ipv4(TCP + bytes(3000))
+    zeroed = data[:16] + b"\0\0" + data[18:]
+    assert decode(zeroed).tcp == decode(data).tcp
+    p = decode(zeroed[:54], wire_len=len(data))
+    assert p.tcp
+    assert p.tcp.payload_len == 3000
+    assert decode(data[:16] + b"\0\x13" + data[18:]).src_ip is None
+
+
 def test_vlan_arp() -> None:
     tags = bytes.fromhex("88a800008100afff")
     body = bytes.fromhex("08060001080006040001") + ETH[6:] + IPS[:4] + ETH[:6] + IPS[4:]
@@ -109,6 +119,24 @@ def test_dns() -> None:
         assert not decode(udp(Q, 53, port)).dns
 
 
+@pytest.mark.parametrize(
+    ("label", "text"),
+    [
+        (b"A\xffb", r"a\255b"),
+        (b"a|b", r"a\124b"),
+        (b"a.b", r"a\046b"),
+        (b"a\\b", r"a\092b"),
+        (b"a b\0", r"a\032b\000"),
+        (b"_tcp-1", "_tcp-1"),
+    ],
+)
+def test_unusual_dns_names_are_escaped_not_dropped(label: bytes, text: str) -> None:
+    head = bytes.fromhex("abcd81830001000000000000")
+    message = head + bytes([len(label)]) + label + b"\4test\0\0\1\0\1"
+    (dns,) = decode(udp(message, 50000, 53)).dns
+    assert (dns.qname, dns.rcode) == (f"{text}.test", 3)
+
+
 def tlv(tag: int, value: bytes) -> bytes:
     return bytes([tag, len(value)]) + value
 
@@ -168,11 +196,11 @@ def test_mutations(frame: bytes, changes: list[tuple[int, int]]) -> None:
 
 
 def test_ber_limits_and_enterprise_oid() -> None:
-    vendor = bytes.fromhex("06082b06010401ce0f01")
+    vendor = bytes.fromhex("06092b0601040181fd5901")
     pair = tlv(48, KEY + vendor)
     content = V2 + tlv(48, pair)
     frame = snmp(1, 167, content, b"private")
-    assert decode(frame).snmp_trap == SnmpTrap("v2c", "SNMPv2-Trap", "1.3.6.1.4.1.9999.1", True)
+    assert decode(frame).snmp_trap == SnmpTrap("v2c", "SNMPv2-Trap", "1.3.6.1.4.1.32473.1", True)
     for malformed in (
         bytes.fromhex("3080"),
         bytes.fromhex("3085ffffffff00"),

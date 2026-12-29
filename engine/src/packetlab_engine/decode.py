@@ -75,6 +75,8 @@ def decode(
             return p
         ihl = (data[off] & 15) * 4
         length, ident, frag, ttl, proto = unpack_from("!HHHBB", data, off + 2)
+        # Segmentation offload: the sender's own capture shows 0 for large packets.
+        length = length or p.wire_len - off
         if ihl < 20 or length < ihl or off + ihl > len(data):
             return p
         p.ip_version, p.ip_id, p.ttl = 4, ident, ttl

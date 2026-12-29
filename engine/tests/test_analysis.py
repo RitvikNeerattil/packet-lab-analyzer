@@ -95,6 +95,15 @@ def test_reconciliation() -> None:
     )
 
 
+def test_a_capture_that_ends_mid_record_says_so() -> None:
+    data = HEADER + record(1) + record(2)
+    assert analyze(BytesIO(data), []).warnings == []
+    for missing in (1, 53, 60, 69):
+        result = analyze(BytesIO(data[:-missing]), [])
+        assert result.stats.all.packets == 1
+        assert result.warnings == ["CAPTURE_CUT_SHORT"]
+
+
 def test_caps_and_overflow() -> None:
     data = HEADER + b"".join(record(i, i) for i in range(1, 103)) + record(103, 1)
     out = json.loads(json.dumps(analyze(BytesIO(data), []).to_dict()))
