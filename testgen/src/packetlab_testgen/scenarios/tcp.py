@@ -142,6 +142,52 @@ def identical_but_later_than_mirror_window(cap: Capture) -> None:
     cap.expect(RETRANS, tcp.key(tcp.client))
 
 
+@scenario("RETRANS-POS-08", POS, RETRANS)
+def first_segment_has_one_byte(cap: Capture) -> None:
+    tcp = flow(cap)
+    stream(tcp, 0, 1, 1, 0)
+    seqs = stream(tcp, 50 * MS, 96, 100, 50 * MS)
+    resend(tcp, [4850 * MS, 4900 * MS, 4950 * MS], cap.rng.sample(seqs[5:90], 3), 100)
+    cap.expect(RETRANS, tcp.key(tcp.client))
+
+
+@scenario("RETRANS-POS-09", POS, RETRANS)
+def repeats_at_the_left_edge(cap: Capture) -> None:
+    tcp = flow(cap)
+    seqs = stream(tcp, 0, 10, 200, 50 * MS)
+    resend(tcp, [500 * MS, 550 * MS, 600 * MS], [seqs[0]] * 3, 200)
+    cap.expect(RETRANS, tcp.key(tcp.client))
+
+
+@scenario("RETRANS-POS-10", POS, RETRANS)
+def repeats_between_gaps(cap: Capture) -> None:
+    tcp = flow(cap)
+    base = tcp.client.next_seq
+    for i, offset in enumerate([0, 1000, 2000, *range(3000, 4400, 200)]):
+        tcp.send(i * 50 * MS, tcp.client, "PA", tcp.payload(200), seq=base + offset)
+    resend(tcp, [600 * MS, 650 * MS, 700 * MS], [base + 1000] * 3, 200)
+    cap.expect(RETRANS, tcp.key(tcp.client))
+
+
+@scenario("RETRANS-POS-11", POS, RETRANS)
+def full_segments_into_a_closed_window(cap: Capture) -> None:
+    tcp = flow(cap)
+    seqs = stream(tcp, 0, 10, 100, 20 * MS)
+    tcp.send(200 * MS, tcp.server, "A", ack=seqs[5], window=0)
+    resend(tcp, [210 * MS, 220 * MS, 230 * MS], [seqs[5]] * 3, 100)
+    tcp.send(240 * MS, tcp.server, "A", window=32_768)
+    cap.expect(RETRANS, tcp.key(tcp.client))
+
+
+@scenario("RETRANS-POS-12", POS, RETRANS)
+def one_byte_with_fin_is_no_keep_alive(cap: Capture) -> None:
+    tcp = flow(cap)
+    seqs = stream(tcp, 0, 20, 1, 20 * MS)
+    for i in range(3):
+        tcp.send((400 + 20 * i) * MS, tcp.client, "FA", tcp.payload(1), seq=seqs[-1])
+    cap.expect(RETRANS, tcp.key(tcp.client))
+
+
 @scenario("RETRANS-NEG-01", NEG, RETRANS)
 def below_rate(cap: Capture) -> None:
     tcp = flow(cap)
@@ -274,6 +320,17 @@ def new_syn_ack(cap: Capture) -> None:
         t += 50 * MS
         server.isn += 100
         server.next_seq = server.isn
+
+
+@scenario("RETRANS-NEG-13", NEG, RETRANS)
+def probes_below_the_highest_byte(cap: Capture) -> None:
+    tcp = flow(cap)
+    seqs = stream(tcp, 0, 20, 200, 10 * MS)
+    edge = seqs[15]
+    tcp.send(200 * MS, tcp.server, "A", ack=edge, window=0)
+    for i, seq in enumerate([edge] * 3 + [edge - 1] * 3):
+        tcp.send((210 + 10 * i) * MS, tcp.client, "A", tcp.payload(1), seq=seq)
+    tcp.send(270 * MS, tcp.server, "A", window=32_768)
 
 
 # Zero window

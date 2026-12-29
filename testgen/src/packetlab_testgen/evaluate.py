@@ -12,9 +12,10 @@ from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import packetlab_testgen.scenarios  # noqa: F401  (registers the catalogue)
+from packetlab_engine.model import FindingType
 from packetlab_testgen.capture import Label
 from packetlab_testgen.registry import INSTANCES, SCENARIOS, generate, instance_seed
 from packetlab_testgen.score import Counts, Scoreboard
@@ -105,7 +106,7 @@ def _row(name: str, counts: Counts) -> dict[str, object]:
     }
 
 
-def report(split: str, outcomes: list[Outcome]) -> dict[str, object]:
+def report(split: str, outcomes: list[Outcome]) -> dict[str, Any]:
     board = score(outcomes)
     return {
         "split": split,
@@ -114,7 +115,7 @@ def report(split: str, outcomes: list[Outcome]) -> dict[str, object]:
         "captures_without_expected_findings": sum(not o.expected for o in outcomes),
         "packets": sum(o.packets for o in outcomes),
         "micro": _row("all", board.micro()),
-        "per_type": [_row(name, board.of(name)) for name in board.types()],
+        "per_type": [_row(name, board.of(name)) for name in sorted(FindingType)],
         "mistakes": mistakes(outcomes),
     }
 
@@ -130,7 +131,8 @@ def main() -> int:
         args.out.mkdir(parents=True, exist_ok=True)
         (args.out / f"{args.split}.json").write_text(text + "\n", encoding="utf-8")
     print(text)
-    return 0
+    unmeasured = any(row["precision"] is None for row in data["per_type"])
+    return int(bool(data["mistakes"]) or unmeasured)
 
 
 if __name__ == "__main__":
