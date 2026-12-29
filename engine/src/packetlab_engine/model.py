@@ -4,13 +4,24 @@ Times are integer nanoseconds inside the engine so that window arithmetic is exa
 They become float seconds only when a result is serialised.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Protocol
 
+# Concrete containers on purpose: bytes is a Sequence[int], so a Sequence type here
+# would let a detector put raw payload into a finding.
 type EvidenceValue = (
-    str | int | float | bool | Sequence[str] | Sequence[int] | Mapping[str, int] | None
+    str
+    | int
+    | float
+    | bool
+    | list[str]
+    | list[int]
+    | tuple[str, ...]
+    | tuple[int, ...]
+    | dict[str, int]
+    | None
 )
 
 

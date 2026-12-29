@@ -34,6 +34,8 @@ and a placeholder README), which had to exist before a pull request could.
 | 14 | 2026-12-29 | Third revision | Claude | Fix the DNS case and the scan | DNS detector now stops at the first lost query. The scan hit was an invented sample token in the spec: replaced with a placeholder, and that single historical match is listed in `.gitleaksignore`. |
 | 15 | 2026-12-29 | Fourth review of PR 2 | GPT | Check the last fix and the scan exception | Approved with CI green. Merged by Claude. M0 complete. |
 | 16 | 2026-12-29 | Engine type contract | Claude | Define the shared packet, finding, detector and limits types so tickets can run in parallel | Written with 9 tests. Sent to GPT for review. |
+| 17 | 2026-12-29 | Review of PR 3 | GPT | Check that the types serve every detector and cannot carry credentials or payloads | Changes requested: the evidence type accepted raw `bytes`, because Python treats them as a sequence of integers. |
+| 18 | 2026-12-29 | Fix for PR 3 | Claude | Close the hole | Concrete list and tuple types, plus a type test that fails if byte buffers are ever accepted again. |
 
 ## Disagreements
 

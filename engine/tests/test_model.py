@@ -1,6 +1,6 @@
 import pytest
 
-from packetlab_engine.model import Packet, Tcp, VlanTag, flow_key
+from packetlab_engine.model import EvidenceValue, Packet, Tcp, VlanTag, flow_key
 
 
 def packet(**fields: object) -> Packet:
@@ -35,3 +35,12 @@ def test_flow_key_is_none_without_ports() -> None:
 def test_tcp_flag_properties() -> None:
     rst_ack = Tcp(seq=1, ack=1, flags=0x14, window=0, checksum=0, payload_len=0)
     assert (rst_ack.rst, rst_ack.ack_set, rst_ack.syn, rst_ack.fin) == (True, True, False, False)
+
+
+def test_evidence_type_rejects_byte_buffers() -> None:
+    """Checked by mypy: strict mode fails on an ignore that is no longer needed."""
+    raw: EvidenceValue = bytes(8)  # type: ignore[assignment]
+    buffer: EvidenceValue = bytearray(8)  # type: ignore[assignment]
+    view: EvidenceValue = memoryview(b"")  # type: ignore[assignment]
+    allowed: list[EvidenceValue] = [["a"], [1], ("a",), (1,), {"a": 1}, None]
+    assert all(not isinstance(value, str) for value in (raw, buffer, view, *allowed))
