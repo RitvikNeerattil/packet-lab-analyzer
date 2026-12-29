@@ -73,11 +73,15 @@ def receive_capture(conn: socket.socket, max_bytes: int) -> int | None:
     """Return the one descriptor sent, if it is a regular file open for reading only."""
     conn.settimeout(HANDSHAKE_SECONDS)
     try:
-        _, fds, flags, _ = socket.recv_fds(conn, 1, 1, socket.MSG_CMSG_CLOEXEC)
+        _, fds, flags, _ = socket.recv_fds(conn, 1, 1)
     except OSError:
         return None
     good = False
     try:
+        for fd in fds:
+            # recv_fds() accepts MSG_CMSG_CLOEXEC but ignores it. There are no threads,
+            # so nothing can start a process before this line.
+            os.set_inheritable(fd, False)
         if len(fds) == 1 and not flags & socket.MSG_CTRUNC:
             info = os.fstat(fds[0])
             mode = fcntl.fcntl(fds[0], fcntl.F_GETFL)
