@@ -36,6 +36,15 @@ and a placeholder README), which had to exist before a pull request could.
 | 16 | 2026-12-29 | Engine type contract | Claude | Define the shared packet, finding, detector and limits types so tickets can run in parallel | Written with 9 tests. Sent to GPT for review. |
 | 17 | 2026-12-29 | Review of PR 3 | GPT | Check that the types serve every detector and cannot carry credentials or payloads | Changes requested: the evidence type accepted raw `bytes`, because Python treats them as a sequence of integers. |
 | 18 | 2026-12-29 | Fix for PR 3 | Claude | Close the hole | Concrete list and tuple types, plus a type test that fails if byte buffers are ever accepted again. |
+| 19 | 2026-12-29 | Re-review of PR 3 | GPT | Prove the hole is closed and the type test would catch it coming back | Approved after restoring the old type and seeing the test fail. Merged by Claude. |
+| 20 | 2026-12-29 | Capture generator framework | Claude | Seeded capture builder, scenario registry, scorer, address audit | Written from the spec only. Scenarios follow Gemini's test plan. |
+| 21 | 2026-12-29 | Parser job sandbox (PR 4, draft) | Claude | Restrict a parser job to a short system call allowlist plus rlimits before it reads a capture | 40 probes passed on the CI Linux kernel. Claude then added control tests showing the same actions succeed without the sandbox. Sent to GPT for security review. |
+| 22 | 2026-12-29 | Detectors for all 11 finding types (PR 5) | GPT | Implement SPEC section 6 and the overflow rules without seeing the capture generator or test plan | Delivered with 91 new tests, CI green. Review assigned to a separate Claude context that reports only its verdict to the orchestrating Claude, so the generator author stays blind to the detector code. |
+| 23 | 2026-12-29 | Accuracy test plan (`docs/TEST_PLAN.md`) | Gemini | Catalogue of labelled scenarios with exact expected findings, written from the current spec | 111 scenarios covering every section 6 rule except two marked as uncovered, plus 8 remaining ambiguities that the scenarios avoid. |
+| 24 | 2026-12-29 | Engine core (PR 6) | GPT | Reader, decoders, statistics, analysis pass, command line | Delivered with 51 tests, CI green. Review pending. |
+| 25 | 2026-12-29 | Security review of PR 4 | GPT | Check the seccomp filter and its tests | Not done: the GPT account reached its workspace spend cap before the review started. |
+| 26 | 2026-12-29 | Review of PR 5 (detectors) | Claude, separate context | Check every rule against the spec without telling the orchestrating Claude how the code works | Approved: 0 blocking, 5 non-blocking findings. |
+| 27 | 2026-12-29 | Scenario implementation | Claude | Build all 111 scenarios from Gemini's plan and the spec | Done and committed before any detector was run on them and before the author read detector code or its review. |
 
 ## Disagreements
 
