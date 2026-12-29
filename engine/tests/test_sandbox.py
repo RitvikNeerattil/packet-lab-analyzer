@@ -1,31 +1,37 @@
 """Each probe runs in its own interpreter, because lock_down() cannot be undone."""
 
+import errno
+import os
+import struct
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-pytestmark = [
-    pytest.mark.linux,
-    pytest.mark.skipif(sys.platform != "linux", reason="uses Linux kernel features"),
-]
+if sys.platform != "linux":
+    pytest.skip("uses Linux kernel features", allow_module_level=True)
+
+from packetlab_engine import sandbox
+
+pytestmark = pytest.mark.linux
 
 SETUP = """
-import ctypes, errno, mmap, multiprocessing, os, signal, socket, subprocess, sys, threading
+import ctypes, errno, fcntl, mmap, multiprocessing, os, signal, socket, subprocess, sys, threading
 from packetlab_engine.sandbox import lock_down
 early = open(sys.argv[1], "rb")
 target = sys.argv[2]
 {before}
 {lock}
 libc = ctypes.CDLL(None, use_errno=True)
+QUEUE = b"/packetlab-test-%d" % os.getpid()
 def raw(result):
     if result == -1:
         raise OSError(ctypes.get_errno(), "raw call")
 try:
     {action}
-except PermissionError:
-    print("denied")
+except PermissionError as exc:
+    print("denied" if exc.errno == errno.EPERM else errno.errorcode[exc.errno])
 else:
     print("allowed")
 """
@@ -70,52 +76,144 @@ def test_work_a_parser_needs_still_works(tmp_path: Path, action: str) -> None:
     assert probe(tmp_path, action) == "allowed"
 
 
-@pytest.mark.parametrize(
-    "action",
-    [
-        "socket.socket(socket.AF_UNIX)",
-        "socket.socket(socket.AF_INET)",
-        "socket.socketpair()",
-        "os.fork()",
-        "os.execv(sys.executable, [sys.executable, '-c', ''])",
-        "os.posix_spawn(sys.executable, [sys.executable, '-c', ''], {})",
-        "os.kill(os.getppid(), signal.SIGTERM)",
-        "os.kill(-1, 0)",
-        "open(target, 'wb')",
-        "open(sys.argv[1], 'ab')",
-        "open(sys.argv[1], 'r+b')",
-        "os.open(target, os.O_CREAT | os.O_RDONLY)",
-        "os.open(os.path.dirname(target), os.O_TMPFILE | os.O_RDWR)",
-        "os.mkdir(target)",
-        "os.symlink('x', target)",
-        "os.link(sys.argv[1], target)",
-        "os.rename(sys.argv[1], target)",
-        "os.unlink(sys.argv[1])",
-        "os.mkfifo(target)",
-        "os.chmod(sys.argv[1], 0o777)",
-        "os.utime(sys.argv[1])",
-        "os.memfd_create('x')",
-        "os.pidfd_open(os.getppid())",
-        "os.unshare(os.CLONE_NEWUSER)",
-        "raw(libc.ptrace(16, os.getppid(), 0, 0))",
-        "raw(libc.shmget(0, 4096, 0o1600))",
-        "raw(libc.semget(0, 1, 0o1600))",
-        "raw(libc.msgget(0, 0o1600))",
-        "raw(libc.mq_open(b'/x', os.O_CREAT | os.O_RDWR, 0o600, None))",
-        "raw(libc.process_vm_readv(os.getppid(), None, 0, None, 0, 0))",
-        "raw(libc.prctl(4, 1, 0, 0, 0))",
-        "raw(libc.syscall(425, 1, None))",
-    ],
-)
+# Each of these works without the sandbox, which the second test shows.
+PAIRED = [
+    "socket.socket(socket.AF_UNIX)",
+    "socket.socket(socket.AF_INET)",
+    "socket.socketpair()",
+    "os.fork() or os._exit(0)",
+    "os.posix_spawn(sys.executable, [sys.executable, '-c', ''], {})",
+    "os.kill(os.getppid(), 0)",
+    "os.kill(-1, 0)",
+    "os.kill(child.pid, signal.SIGTERM)",
+    "open(target, 'wb')",
+    "open(sys.argv[1], 'ab')",
+    "open(sys.argv[1], 'r+b')",
+    "os.open(target, os.O_CREAT | os.O_RDONLY)",
+    "os.open(os.path.dirname(target), os.O_TMPFILE | os.O_RDWR)",
+    "os.mkdir(target)",
+    "os.symlink('x', target)",
+    "os.link(sys.argv[1], target)",
+    "os.rename(sys.argv[1], target)",
+    "os.unlink(sys.argv[1])",
+    "os.mkfifo(target)",
+    "os.chmod(sys.argv[1], 0o777)",
+    "os.utime(sys.argv[1])",
+    "os.memfd_create('x')",
+    "os.pidfd_open(os.getppid())",
+    "raw(libc.shmctl(libc.shmget(0, 4096, 0o1600), 0, None))",
+    "raw(libc.semctl(libc.semget(0, 1, 0o1600), 0, 0))",
+    "raw(libc.msgctl(libc.msgget(0, 0o1600), 0, None))",
+    "raw(libc.mq_open(QUEUE, os.O_CREAT | os.O_RDWR, 0o600, None)); libc.mq_unlink(QUEUE)",
+    "raw(libc.prctl(4, 1, 0, 0, 0))",
+    "fcntl.fcntl(early, fcntl.F_SETOWN, os.getppid())",
+    "fcntl.fcntl(early, fcntl.F_SETFL, os.O_NONBLOCK)",
+]
+# The host's own policy may refuse these too, so a refusal is only an observation.
+UNPAIRED = [
+    "os.execv(sys.executable, [sys.executable, '-c', ''])",
+    "os.unshare(os.CLONE_NEWUSER)",
+    "raw(libc.ptrace(16, os.getppid(), 0, 0))",
+    "raw(libc.process_vm_readv(os.getppid(), None, 0, None, 0, 0))",
+    "raw(libc.syscall(425, 1, None))",
+]
+CHILD = "child = subprocess.Popen(['sleep', '2'])"
+
+
+@pytest.mark.parametrize("action", PAIRED + UNPAIRED)
 def test_everything_else_is_denied(tmp_path: Path, action: str) -> None:
-    assert probe(tmp_path, action) == "denied"
+    assert probe(tmp_path, action, CHILD if "child" in action else "") == "denied"
+
+
+@pytest.mark.parametrize("action", PAIRED)
+def test_the_same_actions_work_without_the_sandbox(tmp_path: Path, action: str) -> None:
+    before = CHILD if "child" in action else ""
+    assert probe(tmp_path, action, before, lock="") == "allowed"
+
+
+def test_limits_and_flags_are_really_set(tmp_path: Path) -> None:
+    action = "print(open('/proc/self/limits').read(), open('/proc/self/status').read())"
+    output = probe(tmp_path, action, lock="lock_down(cpu_seconds=7, address_space_bytes=1 << 29)")
+    seen = {line[:25].strip(): line[25:].split()[:2] for line in output.splitlines()}
+    assert seen["Max cpu time"] == ["7", "7"]
+    assert seen["Max address space"] == [str(1 << 29)] * 2
+    for name in ("Max file size", "Max core file size", "Max locked memory", "Max msgqueue size"):
+        assert seen[name] == ["0", "0"], name
+    assert seen["Max open files"] == ["32", "32"]
+    status = dict(line.split(":", 1) for line in output.splitlines() if ":\t" in line)
+    assert status["NoNewPrivs"].strip() == "1"
+    assert status["Seccomp"].strip() == "2"
+
+
+def test_other_processes_cannot_read_its_memory(tmp_path: Path) -> None:
+    action = "print(os.stat('/proc/self/mem').st_uid)"
+    if os.getuid() == 0:
+        pytest.skip("root owns the file either way")
+    assert probe(tmp_path, action).splitlines()[0] == "0"
+    assert probe(tmp_path, action, lock="").splitlines()[0] == str(os.getuid())
+
+
+def verdict(program: bytes, arch: int, number: int, arguments: tuple[int, ...] = ()) -> int:
+    """Interpret the filter for one call, as the kernel would."""
+    words = list(arguments) + [0] * (6 - len(arguments))
+    data = struct.pack("<iIQ6Q", number, arch, 0, *words)
+    code = list(struct.iter_unpack("=HBBI", program))
+    at = accumulator = 0
+    while True:
+        operation, if_true, if_false, value = code[at]
+        at += 1
+        if operation == sandbox.LOAD_WORD:
+            (accumulator,) = struct.unpack_from("<I", data, value)
+        elif operation == sandbox.JUMP_EQUAL:
+            at += if_true if accumulator == value else if_false
+        elif operation == sandbox.JUMP_ANY_BIT:
+            at += if_true if accumulator & value else if_false
+        else:
+            assert operation == sandbox.RETURN
+            return int(value)
+
+
+@pytest.mark.parametrize("name", sorted(sandbox.ARCHES))
+def test_filter_program(name: str) -> None:
+    arch = sandbox.ARCHES[name]
+    program = sandbox.build_filter(arch)
+    deny = sandbox.RET_ERRNO | errno.EPERM
+    special = {arch.fcntl, *(number for number, _ in arch.open_calls.values())}
+    for number in range(600):
+        for other in sandbox.ARCHES.values():
+            if other is not arch:
+                assert verdict(program, other.audit_id, number) == sandbox.RET_KILL_PROCESS
+        if number not in special:
+            allowed = number in arch.allowed.values()
+            expected = sandbox.RET_ALLOW if allowed else deny
+            assert verdict(program, arch.audit_id, number) == expected
+        # The x32 interface sets this bit and shares the audit id of x86_64.
+        assert verdict(program, arch.audit_id, number | 0x40000000) == deny
+    for command in range(1100):
+        expected = sandbox.RET_ALLOW if command in sandbox.FCNTL_COMMANDS else deny
+        assert verdict(program, arch.audit_id, arch.fcntl, (3, command)) == expected
+    for number, index in arch.open_calls.values():
+        for flags in (os.O_RDONLY, os.O_CLOEXEC, os.O_DIRECTORY):
+            call = (0,) * index + (flags,)
+            assert verdict(program, arch.audit_id, number, call) == sandbox.RET_ALLOW
+        for flags in (os.O_WRONLY, os.O_RDWR, os.O_CREAT, os.O_TRUNC, os.O_APPEND):
+            call = (0,) * index + (flags,)
+            assert verdict(program, arch.audit_id, number, call) == deny
+
+
+def test_unknown_machine_and_refused_calls_raise(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("platform.machine", lambda: "riscv64")
+    with pytest.raises(sandbox.SandboxError, match="riscv64"):
+        sandbox.install_filter()
+    with pytest.raises(sandbox.SandboxError, match="failed"):
+        sandbox._prctl(sandbox.PR_SET_DUMPABLE, 99)
 
 
 def test_threads_cannot_start(tmp_path: Path) -> None:
     script = "\n    ".join(
         ["try:", "    threading.Thread(target=print).start()", "except RuntimeError:"]
     )
-    assert probe(tmp_path, script + "\n        raise PermissionError") == "denied"
+    assert probe(tmp_path, script + "\n        raise PermissionError(errno.EPERM, '')") == "denied"
 
 
 def test_refuses_to_lock_down_while_threads_run(tmp_path: Path) -> None:
@@ -126,25 +224,4 @@ def test_refuses_to_lock_down_while_threads_run(tmp_path: Path) -> None:
 
 def test_memory_limit_is_enforced(tmp_path: Path) -> None:
     script = "\n    ".join(["try:", "    bytearray(2 << 30)", "except MemoryError:"])
-    assert probe(tmp_path, script + "\n        raise PermissionError") == "denied"
-
-
-@pytest.mark.parametrize(
-    "action",
-    [
-        "socket.socket(socket.AF_UNIX)",
-        "socket.socketpair()",
-        "os.kill(os.getppid(), 0)",
-        "os.posix_spawn(sys.executable, [sys.executable, '-c', ''], {})",
-        "open(target, 'wb')",
-        "open(sys.argv[1], 'r+b')",
-        "os.mkdir(target)",
-        "os.rename(sys.argv[1], target)",
-        "os.memfd_create('x')",
-        "os.pidfd_open(os.getppid())",
-        "raw(libc.prctl(4, 1, 0, 0, 0))",
-    ],
-)
-def test_control_same_actions_work_without_the_sandbox(tmp_path: Path, action: str) -> None:
-    """Shows that a denial above comes from the sandbox and not from the test setup."""
-    assert probe(tmp_path, action, lock="") == "allowed"
+    assert probe(tmp_path, script + "\n        raise PermissionError(errno.EPERM, '')") == "denied"

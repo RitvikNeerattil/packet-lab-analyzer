@@ -43,6 +43,7 @@ class Reader:
         self.file = file
         self.limits = limits
         self.packets_truncated = False
+        self.cut_short = False
 
     def __iter__(self) -> Iterator[Frame]:
         magic = self.file.read(4)
@@ -71,6 +72,7 @@ class Reader:
                 raise CaptureError
             data = self.file.read(cap)
             if len(data) != cap:
+                self.cut_short = True
                 return
             # Scapy's size parameter slices *after* reading and skipping caplen.
             if cap > 4 * MTU:
@@ -83,21 +85,27 @@ class Reader:
             if len(payload) != cap:
                 raise CaptureError
             yield Frame(payload, meta.sec * NS + meta.usec * scale, meta.wirelen)
+        self.cut_short = bool(record)
 
     def _ng(self) -> Iterator[Frame]:
         kind = NG
         endian = ""
         previous = 0
         offsets: list[int] = []
+        first = True
         while len(kind) == 4:
             length = self.file.read(4)
             prefix = b""
             if kind == NG:
                 prefix = self.file.read(4)
+                if len(prefix) != 4 and not first:
+                    self.cut_short = True
+                    return
                 endian = {b"\x1a\x2b\x3c\x4d": ">", b"\x4d\x3c\x2b\x1a": "<"}.get(prefix, "")
                 if not endian:
                     raise CaptureError
             if len(length) != 4:
+                self.cut_short = True
                 return
             (size,) = unpack_from(endian + "I", length)
             minimum = 28 if kind == NG else 12
@@ -105,8 +113,9 @@ class Reader:
                 raise CaptureError
             rest = self.file.read(size - 8 - len(prefix))
             if len(rest) != size - 8 - len(prefix):
-                if kind == NG:
+                if first:
                     raise CaptureError
+                self.cut_short = True
                 return
             if rest[-4:] != length:
                 raise CaptureError
@@ -119,6 +128,7 @@ class Reader:
                     raise CaptureError
                 raw = RawPcapNgReader(BytesIO(NG + short + body[:16] + short))
                 offsets.clear()
+                first = False
             elif block == 1:
                 if len(body) < 8 or len(offsets) >= self.limits.max_tracked_keys:
                     raise CaptureError
@@ -152,6 +162,7 @@ class Reader:
                     yield Frame(data, previous, meta.wirelen)
             # In particular never dispatch Decryption Secrets or Process Information.
             kind = self.file.read(4)
+        self.cut_short = bool(kind)
 
 
 def _options(body: bytes, endian: str) -> tuple[bytes, int]:

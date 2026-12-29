@@ -10,6 +10,7 @@ resolution-markers = [
 members = [
     "packet-lab-analyzer",
     "packetlab-engine",
+    "packetlab-testgen",
 ]
 
 [[package]]
@@ -395,6 +396,17 @@ dev = [
 name = "packetlab-engine"
 version = "0.1.0"
 source = { editable = "engine" }
+dependencies = [
+    { name = "scapy" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "scapy", specifier = ">=2.8,<3" }]
+
+[[package]]
+name = "packetlab-testgen"
+version = "0.1.0"
+source = { editable = "testgen" }
 dependencies = [
     { name = "scapy" },
 ]

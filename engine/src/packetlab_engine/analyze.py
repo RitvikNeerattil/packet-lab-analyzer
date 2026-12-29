@@ -72,6 +72,8 @@ def analyze(
     window = CaptureWindow(stats.all.start, stats.all.end)
     findings = []
     warnings = stats.warnings | guard.warnings
+    if reader.cut_short:
+        warnings.add("CAPTURE_CUT_SHORT")
     for detector in active:
         findings.extend(detector.finish(window))
         warnings.update(detector.warnings)
