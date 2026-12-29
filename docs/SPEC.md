@@ -633,8 +633,8 @@ When a table is full, new keys are ignored, existing keys keep updating, and `wa
 Missing state can **hide** a finding, which the warning discloses. It must never **invent** one:
 
 - TCP state is allocated for both directions of a connection at once, so a tracked flow always has its peer's window and ACK state. Segments of untracked connections are ignored by the retransmission and zero-window detectors.
-- `arp_spoofing` is not emitted once ARP requests have been lost, `vlan_mismatch` once any of its memberships have been lost, and `dns_failure` with `TIMEOUT` once a DNS query has been lost.
-- After a DNS query has been lost, responses without a question section are ignored, because their match can no longer be proved unique.
+- `arp_spoofing` is not emitted once ARP requests have been lost, and `vlan_mismatch` is not emitted once any of its memberships have been lost.
+- `dns_failure` stops at the first lost query. Errors confirmed before that stand; nothing later is counted and no `TIMEOUT` is emitted, because pending queries can no longer be matched reliably.
 - Everything else rests on events that were actually counted, and stands.
 
 All tables at their limits together, plus decoding and the final result, must fit in the child's address-space limit. A test fills them simultaneously and checks this.
@@ -683,7 +683,7 @@ stateDiagram-v2
 ```json
 {
   "id": "3f9a1c5e7b2d4f608192a3b4c5d6e7f8",
-  "delete_token": "9f8e7d6c5b4a39281716151413121110",
+  "delete_token": "<64 hex characters, shown once>",
   "status": "queued",
   "stage": "queued",
   "percent": 0,

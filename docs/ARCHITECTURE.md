@@ -208,7 +208,7 @@ whole. Nothing queries inside them, and normalising would add joins without a us
 | Reading other people's results | 128-bit random ids, no listing endpoint, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` |
 | Deleting other people's results | Separate delete token, stored hashed, compared in constant time |
 | Path traversal | Filenames ignored; storage names are random, unrelated to the analysis id, and never leave the server |
-| One capture reading another | The job holds a single descriptor, has no upload mount, starts from a clean program image and runs under a seccomp filter; all processes are killed between jobs |
+| One capture reading another | The job holds one capture descriptor and an output pipe, has no upload mount, starts from a clean program image and runs under a seccomp filter; all processes are killed between jobs |
 | Lost or duplicated jobs | The database row is the record of intent; the janitor re-enqueues or fails stuck rows; writes require the current attempt number |
 | Prompt injection through packet contents | No attacker-controlled strings in the prompt; schema-validated reply |
 | Credentials in traffic | SNMP community strings are never stored; payloads are never copied into findings |

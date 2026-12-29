@@ -30,6 +30,8 @@ and a placeholder README), which had to exist before a pull request could.
 | 10 | 2026-12-29 | Revision after the review | Claude | Fold the findings into SPEC, ARCHITECTURE and AGENTS.md | 12 points accepted as proposed or nearly so, 3 resolved differently (below). The first push was incomplete: an edit script failed partway and the commit still went out with only SPEC.md changed. A re-review had already started on it and was cancelled. Corrected in the next commit. |
 | 11 | 2026-12-29 | Re-review of PR 2 | GPT | Judge the revision, including the three points resolved differently | Changes requested, 2 blocking. A forked job would inherit the server's memory with the previous result in it, and two more full-table cases could invent findings. The DELETE decision was accepted. |
 | 12 | 2026-12-29 | Second revision | Claude | Close both gaps | Accepted in full: clean `exec` per job, seccomp filter, verified cleanup, per-connection TCP state, tighter DNS rule, aggregate limits. Sent back to GPT. |
+| 13 | 2026-12-29 | Third review of PR 2 | GPT | Check the two remaining blockers | Isolation resolved. One DNS overflow case still open. Also reported that the CI secret scan was failing, which Claude had not noticed on this pull request. |
+| 14 | 2026-12-29 | Third revision | Claude | Fix the DNS case and the scan | DNS detector now stops at the first lost query. The scan hit was an invented sample token in the spec: replaced with a placeholder, and that single historical match is listed in `.gitleaksignore`. |
 
 ## Disagreements
 
