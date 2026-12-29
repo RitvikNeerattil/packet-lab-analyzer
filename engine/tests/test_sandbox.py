@@ -316,11 +316,12 @@ def test_memory_limit_is_enforced(tmp_path: Path) -> None:
 def test_the_engine_gives_the_same_results_inside(tmp_path: Path) -> None:
     """Every scenario in one locked process. A missing import or system call would show."""
     script = """
-import hashlib, json, sys
+import hashlib, io, json, sys
 from pathlib import Path
 from packetlab_engine import job  # the imports of the real job, and nothing else
 from packetlab_engine.sandbox import lock_down
-captures = [path.open("rb") for path in sorted(Path(sys.argv[1]).iterdir())]
+# In memory, because a job may hold only 32 descriptors.
+captures = [io.BytesIO(path.read_bytes()) for path in sorted(Path(sys.argv[1]).iterdir())]
 if sys.argv[2] == "locked":
     lock_down(50, 1 << 30)
 for stream in captures:
@@ -341,10 +342,12 @@ for stream in captures:
             capture_output=True,
             text=True,
             timeout=60,
-            check=True,
-        ).stdout.splitlines()
+            check=False,
+        )
         for mode in ("locked", "free")
     ]
-    assert len(runs[0]) == 2 * len(SCENARIOS) + 1
-    assert len(set(runs[0])) > len(SCENARIOS) / 2
-    assert runs[0] == runs[1]
+    assert [run.stderr for run in runs if run.returncode] == []
+    locked, free = (run.stdout.splitlines() for run in runs)
+    assert len(locked) == 2 * len(SCENARIOS) + 1
+    assert len(set(locked)) > len(SCENARIOS) / 2
+    assert locked == free
