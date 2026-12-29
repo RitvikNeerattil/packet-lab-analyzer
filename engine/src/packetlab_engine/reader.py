@@ -5,7 +5,7 @@ from io import BytesIO
 from struct import unpack_from
 from typing import BinaryIO, NamedTuple
 
-from scapy.utils import RawPcapNgReader, RawPcapReader
+from scapy.utils import MTU, RawPcapNgReader, RawPcapReader
 
 from .model import Limits
 
@@ -17,6 +17,10 @@ NS = 1_000_000_000
 
 class CaptureError(ValueError):
     code = "CORRUPT_CAPTURE"
+
+
+class InvalidFormat(CaptureError):
+    code = "INVALID_PCAP_FORMAT"
 
 
 class UnsupportedLinkType(CaptureError):
@@ -47,7 +51,7 @@ class Reader:
         elif magic in CLASSIC:
             records = self._classic(magic)
         else:
-            raise CaptureError
+            raise InvalidFormat
         for index, frame in enumerate(records):
             if index >= self.limits.max_packets:
                 self.packets_truncated = True
@@ -69,6 +73,11 @@ class Reader:
             if len(data) != cap:
                 return
             # Scapy's size parameter slices *after* reading and skipping caplen.
+            if cap > 4 * MTU:
+                # Scapy silently discards the tail above its internal 4*MTU ceiling.
+                sec, fraction, _, wire = unpack_from(raw.endian + "IIII", record)
+                yield Frame(data, sec * NS + fraction * scale, wire)
+                continue
             raw.f = BytesIO(record + data)
             payload, meta = raw._read_packet(size=cap)
             if len(payload) != cap:
