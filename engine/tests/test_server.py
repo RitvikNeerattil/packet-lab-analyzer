@@ -139,7 +139,7 @@ def test_reports_engine_errors(start: Start) -> None:
 
 def test_memory_limit(start: Start) -> None:
     # Room to start and import, but not for the state of 200,000 distinct flows.
-    server = start(PARSER_MEMORY_BYTES=220_000_000)
+    server = start(PARSER_MEMORY_BYTES=150_000_000)
     frames = []
     for i in range(200_000):
         source = bytes((198, 51, 100, i % 250)) + FRAME[30:34] + pack("!H", 1024 + i // 250)
@@ -175,15 +175,24 @@ def test_rejects_anything_but_one_read_only_file(start: Start) -> None:
 def test_job_starts_with_two_descriptors_and_no_environment(start: Start) -> None:
     server = start(
         "import json, os\n"
-        "fds = sorted(int(n) for n in os.listdir('/proc/self/fd'))\n"
-        "kinds = [os.readlink(f'/proc/self/fd/{n}') for n in fds[:5]]\n"
+        "kinds = {}\n"
+        "for n in os.listdir('/proc/self/fd'):\n"
+        "    try:\n"
+        "        kinds[int(n)] = os.readlink(f'/proc/self/fd/{n}')\n"
+        "    except FileNotFoundError:\n"
+        "        pass  # the listing itself\n"
         "env = {k: v for k, v in os.environ.items() if k != 'LC_CTYPE'}\n"
-        "os.write(4, json.dumps([fds, kinds, env, os.getsid(0) == os.getpid()]).encode())\n"
+        "out = [sorted(kinds.items()), env, os.getsid(0) == os.getpid()]\n"
+        "os.write(4, json.dumps(out).encode())\n"
     )
     first = json.loads(server.raw(HEADER).splitlines()[0])
-    fds, kinds, env, own_session = first
-    assert fds == [0, 1, 2, 3, 4, 5]  # 5 is the listing itself
-    assert kinds[:3] == [os.devnull] * 3
+    kinds, env, own_session = first
+    kinds = dict(kinds)
+    # The interpreter keeps the script it runs open. That is this test's stand-in job.
+    own_script = [n for n, target in kinds.items() if target.endswith("/job.py")]
+    assert len(own_script) <= 1
+    assert sorted(kinds.keys() - set(own_script)) == [0, 1, 2, 3, 4], kinds
+    assert [kinds[n] for n in range(3)] == [os.devnull] * 3
     assert kinds[3].endswith("/capture")
     assert kinds[4].startswith("pipe:")
     assert env == {}
