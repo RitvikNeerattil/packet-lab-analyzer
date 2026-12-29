@@ -3,7 +3,8 @@
     uv run python tools/mutate_detectors.py
 
 Makes one small edit at a time to the detector source (a comparison, a number, an
-and/or, a not), runs the development captures and checks whether the score drops. An
+and/or, a not), runs the development captures and checks whether the suite fails. It
+does when a finding is wrong, a state limit is reported, or the detector crashes. An
 edit that changes nothing is a survivor: either it is equivalent to the original, or
 the suite has a gap there. Nothing on disk is changed.
 """
@@ -108,21 +109,22 @@ def prepare(folder: str) -> None:
 def perfect() -> bool:
     for path, expected in captures:
         with path.open("rb") as stream:
-            found = [(f.type.value, f.key) for f in analyze(stream).findings]
-        if set(found) != expected or len(found) != len(expected):
+            result = analyze(stream)
+        found = [(f.type.value, f.key) for f in result.findings]
+        if set(found) != expected or len(found) != len(expected) or result.warnings:
             return False
     return True
 
 
-def survives(edit: Edit) -> bool:
+def outcome(edit: Edit) -> str:
     name, index, _ = edit
     timer = threading.Timer(SECONDS_PER_EDIT, _thread.interrupt_main)
     try:
         timer.start()
         load(name, index)
-        return perfect()
+        return "survived" if perfect() else "wrong"
     except Exception, KeyboardInterrupt:
-        return False  # a crash or an endless loop is noticed too
+        return "crashed"  # or an endless loop
     finally:
         timer.cancel()
 
@@ -141,12 +143,14 @@ def main() -> int:
         todo = catalogue()
         workers = max(1, min(8, (os.cpu_count() or 2) - 1))
         with ProcessPoolExecutor(workers, initializer=prepare, initargs=(folder,)) as pool:
-            alive = list(pool.map(survives, todo, chunksize=4))
-    for (name, _, text), kept in zip(todo, alive, strict=True):
-        if kept:
+            results = list(pool.map(outcome, todo, chunksize=4))
+    for (name, _, text), result in zip(todo, results, strict=True):
+        if result == "survived":
             print(f"survived  {name}.py:{text}")
-    noticed = len(todo) - sum(alive)
-    print(f"{noticed} of {len(todo)} edits noticed ({100 * noticed / len(todo):.1f}%)")
+    wrong, crashed = results.count("wrong"), results.count("crashed")
+    share = 100 * (wrong + crashed) / len(todo)
+    print(f"{wrong + crashed} of {len(todo)} edits noticed ({share:.1f}%)")
+    print(f"{wrong} gave a wrong result, {crashed} crashed")
     return 0
 
 

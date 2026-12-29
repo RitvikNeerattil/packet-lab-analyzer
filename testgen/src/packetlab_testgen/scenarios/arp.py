@@ -304,3 +304,29 @@ def claims_on_other_vlans(cap: Capture) -> None:
     reply(cap, 100 * MS, b.mac, b.ip, other, there)
     for i in range(4):
         reply(cap, (1000 + 200 * i) * MS, mac, (a, b)[i % 2].ip, elsewhere, here)
+
+
+@scenario("ARPSPOOF-NEG-06", NEG, SPOOFING, nano=True)
+def three_answers_at_the_boundary(cap: Capture) -> None:
+    a, b, other, *askers = (cap.host() for _ in range(6))
+    mac = cap.mac()
+    reply(cap, 0, a.mac, a.ip, other)
+    reply(cap, 100 * MS, b.mac, b.ip, other)
+    asked = list(zip(askers, (a, a, b), strict=True))
+    for i, (asker, target) in enumerate(asked):
+        request(cap, (1000 + 100 * i) * MS, asker, target.ip)
+    for i, (asker, target) in enumerate(asked):
+        reply(cap, (3000 + 100 * i) * MS, mac, target.ip, asker)
+
+
+@scenario("ARPSPOOF-NEG-07", NEG, SPOOFING)
+def either_half_of_the_request_matches(cap: Capture) -> None:
+    a, b, other, asker = (cap.host() for _ in range(4))
+    mac, same_ip, same_mac = cap.mac(), Host(asker.ip, cap.mac()), Host(cap.ip4(), asker.mac)
+    reply(cap, 0, a.mac, a.ip, other)
+    reply(cap, 100 * MS, b.mac, b.ip, other)
+    for start, target, to in ((1000, a, same_ip), (2000, b, same_mac)):
+        for i in range(2):
+            t = (start + 500 * i) * MS
+            request(cap, t, asker, target.ip)
+            reply(cap, t + 100 * MS, mac, target.ip, to)

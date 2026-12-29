@@ -13,8 +13,8 @@ Target output of the generator built from this plan: paired `.pcap` / `.pcapng` 
   - `held-out`: Generated with `MASTER_SEED_HELDOUT` (separate constant, never inspected while tuning thresholds or debugging detectors).
 - **Instance derivation**: For scenario `S`, split `P in {"dev", "held-out"}`, and instance `i in 0..N-1`, derive a deterministic PRNG seed `sha256(f"{master_seed}:{P}:{S}:{i}")`.
 - **Instances per scenario**:
-  - `dev`: `N_dev = 3` instances per scenario (`333` captures across `111` scenarios).
-  - `held-out`: `N_heldout = 5` instances per scenario (`555` captures across `111` scenarios).
+  - `dev`: `N_dev = 3` instances per scenario (`366` captures across `122` scenarios).
+  - `held-out`: `N_heldout = 5` instances per scenario (`610` captures across `122` scenarios).
   - Only scores measured on the `held-out` run are reported.
 - **Scale & state-limit discipline**: Every accuracy fixture stays well below SPEC Section 7.2 state limits (e.g. `<= 2,000` packets, `<= 100` hosts, `<= 100` connections, `<= 200` findings). State-limit overflow (`STATS_INCOMPLETE`, `DETECTOR_INCOMPLETE`) is tested separately and excluded from accuracy scoring.
 
@@ -122,6 +122,36 @@ High Precision, Recall, and F1 on the `held-out` suite measure **conformance bet
 - **Seed Randomizes**: `C`, `S`, ports, `isn`, excess nanoseconds above `2_000_000` in `[1, 500_000]`.
 - **Expected Findings**: `[("tcp_retransmission", f"{C}:{sport}>{S}:{dport}")]`.
 
+#### `RETRANS-POS-08`
+- **Purpose**: Trigger `tcp_retransmission` when the very first payload-bearing segment in a direction is a `1`-byte `ACK=1` segment (`max_seq_end` and `peer.probe_ack` both uninitialized).
+- **Sequence & Timing**: IPv4 `C -> S` (no SYN handshake): `C` sends `1` `1`-byte `PA` segment at `t=0.0` (`seq=isn`), `96` contiguous `100`-byte `PA` segments (`t=0.05..4.80 s`), and `3` `100`-byte `PA` retransmissions (`seqs[10..12]`, `t=4.85..4.95 s`). `3/100 = 3.0%`.
+- **Expected Findings**: `[("tcp_retransmission", f"{C}:{sport}>{S}:{dport}")]`.
+- **Spec Sentence**: `SPEC.md` §6.1.5 & §6.2.1 (`tcp_retransmission`): *"The first payload-bearing segment seen in a direction initialises that direction and is not a retransmission."*
+
+#### `RETRANS-POS-09`
+- **Purpose**: Trigger `tcp_retransmission` when all `3` retransmissions match the first interval `ranges[0]` starting at its exact left boundary `ranges[0][0]`.
+- **Sequence & Timing**: IPv4 `C -> S` (no SYN handshake): `10` contiguous `200`-byte `PA` segments (`[isn .. isn+2000)`, `t=0.00..0.45 s`), followed by `3` exact retransmissions of segment `0` (`seq=isn, len=200`, `t=0.50, 0.55, 0.60 s`). `3/13 = 23.1%`.
+- **Expected Findings**: `[("tcp_retransmission", f"{C}:{sport}>{S}:{dport}")]`.
+- **Spec Sentence**: `SPEC.md` §6.2.1 (`tcp_retransmission`, Exact Trigger Rule): *"If one interval already contains `[s, e)` entirely, increment `retrans_segments` and add to `retrans_bytes`."*
+
+#### `RETRANS-POS-10`
+- **Purpose**: Trigger `tcp_retransmission` when `3` retransmissions hit an odd-indexed disjoint interval (`ranges[1]`) separated by gaps from neighboring intervals.
+- **Sequence & Timing**: IPv4 `C -> S`: `3` non-adjacent `200`-byte `PA` segments (`[isn, isn+200)`, `[isn+1000, isn+1200)`, `[isn+2000, isn+2200)` at `t=0.00, 0.05, 0.10 s`), `7` `200`-byte segments (`[isn+3000 .. isn+4400)`, `t=0.15..0.45 s`), then `3` retransmissions of the middle gap-bounded interval (`seq=isn+1000, len=200`, `t=0.60, 0.65, 0.70 s`). `3/13 = 23.1%`.
+- **Expected Findings**: `[("tcp_retransmission", f"{C}:{sport}>{S}:{dport}")]`.
+- **Spec Sentence**: `SPEC.md` §6.2.1 (`tcp_retransmission`, Exact Trigger Rule): *"If one interval already contains `[s, e)` entirely, increment `retrans_segments` and add to `retrans_bytes`."*
+
+#### `RETRANS-POS-11`
+- **Purpose**: Trigger `tcp_retransmission` for `> 1`-byte retransmissions starting at `peer.probe_ack` while `peer.window == 0` (must not be mistaken for a zero-window probe).
+- **Sequence & Timing**: IPv4 `C <-> S`: `C` sends `10` contiguous `100`-byte `PA` segments (`[isn .. isn+1000)`, `t=0.00..0.18 s`). `S` sends `ACK` (`window=0, ack=isn+500`, `t=0.20 s`). `C` sends `3` `100`-byte `PA` retransmissions at `seq=isn+500` (`t=0.21, 0.22, 0.23 s`). `S` sends `ACK` (`window=32768, ack=isn+1000`, `t=0.24 s`, duration `0.04 s < 0.1 s` so no `tcp_zero_window`). `3/13 = 23.1%`.
+- **Expected Findings**: `[("tcp_retransmission", f"{C}:{sport}>{S}:{dport}")]`.
+- **Spec Sentence**: `SPEC.md` §6.2.1 (`tcp_retransmission`, Zero-window probe exclusion): *"While the peer's window is 0, skip a segment with `ACK=1`, `SYN=FIN=RST=0`, `tcp_payload_len == 1` and `seq` equal to the peer's last ACK number or that number minus 1."*
+
+#### `RETRANS-POS-12`
+- **Purpose**: Trigger `tcp_retransmission` for `1`-byte `FIN=1, ACK=1` retransmissions at `max_seq_end - 1` (must not be excluded as a keep-alive because `FIN=1`).
+- **Sequence & Timing**: IPv4 `C -> S`: `20` contiguous `1`-byte `PA` segments (`[isn .. isn+20)`, `t=0.00..0.38 s`, `max_seq_end = isn+20`), followed by `3` `1`-byte `FA` (`FIN=1, ACK=1`) retransmissions at `seq = isn+19 == max_seq_end - 1` (`t=0.40, 0.42, 0.44 s`). `3/23 = 13.0%`.
+- **Expected Findings**: `[("tcp_retransmission", f"{C}:{sport}>{S}:{dport}")]`.
+- **Spec Sentence**: `SPEC.md` §6.2.1 (`tcp_retransmission`, Keep-alive exclusion): *"skip a segment with `ACK=1`, `SYN=FIN=RST=0`, `tcp_payload_len <= 1` and `seq == (max_seq_end - 1) mod 2^32`, compared as 32-bit wire values."*
+
 #### `RETRANS-NEG-01`
 - **Purpose**: Hard negative just below rate threshold (`3 / 301 = 0.9967% < 1%`).
 - **Sequence & Timing**: IPv4 `C -> S`, `298` distinct `200`-byte segments + `3` exact retransmissions (`301` total `data_segments`, `3 / 301 < 0.01` unrounded).
@@ -200,6 +230,12 @@ High Precision, Recall, and F1 on the `held-out` suite measure **conformance bet
 - **Sequence & Timing**: IPv4 `C <-> S`: `S -> C` sends `SYN-ACK` (`isn_s1`), sends `20` `500`-byte segments (`[isn_s1+1 .. isn_s1+10001)`), then sends a new `SYN-ACK` (`isn_s2 = isn_s1 + 100`) and sends `20` `500`-byte segments (`[isn_s2+1 .. isn_s2+10001)`).
 - **Seed Randomizes**: `C`, `S`, ports, `isn_s1`.
 - **Expected Findings**: `[]`.
+
+#### `RETRANS-NEG-13`
+- **Purpose**: Strengthened hard negative for repeated zero-window probes verifying both `seq == peer_ack` (with `max_seq_end > peer_ack + 1` so keep-alive cannot mask it) and `seq == peer_ack - 1` at `>= 3` probes each.
+- **Sequence & Timing**: IPv4 `C <-> S`: `C` sends `20` `200`-byte `PA` segments (`[isn .. isn+4000)`, `t=0.00..0.19 s`). `S` sends `ACK` (`SYN=0, RST=0, window=0, ack=isn+3000`, `t=0.20 s`, leaving `1000` bytes ahead of `ack`). `C` sends `3` `1`-byte `A` probes at `seq=isn+3000` (`t=0.21..0.23 s`) and `3` `1`-byte `A` probes at `seq=isn+2999` (`t=0.24..0.26 s`). `S` sends `ACK` (`window=32768, ack=isn+4000`, `t=0.27 s`, duration `0.07 s < 0.1 s` and `zero_window_count = 1 < 2`).
+- **Expected Findings**: `[]`.
+- **Spec Sentence**: `SPEC.md` §6.2.1 (`tcp_retransmission`, Zero-window probe exclusion): *"While the peer's window is 0, skip a segment with `ACK=1`, `SYN=FIN=RST=0`, `tcp_payload_len == 1` and `seq` equal to the peer's last ACK number or that number minus 1."*
 
 ---
 
@@ -497,6 +533,18 @@ High Precision, Recall, and F1 on the `held-out` suite measure **conformance bet
 - **Seed Randomizes**: `MAC_A`, `MAC_B`, `MAC_M`, `ip_a`, `ip_b`, two distinct `vid`s.
 - **Expected Findings**: `[]`.
 
+#### `ARPSPOOF-NEG-06`
+- **Purpose**: Hard negative for `3` solicited replies across `2` contested IPs all arriving at the exact `2.000000000 s` request-window boundary (`<= 2.0 s`), using distinct requesters so later requests do not mask earlier expirations.
+- **Sequence & Timing**: Nanosecond capture. `MAC_A` claims `ip_a` (`t=0.0`), `MAC_B` claims `ip_b` (`t=0.1`). Distinct hosts `MAC_C`, `MAC_D`, `MAC_E` send ARP requests (`opcode=1`): `MAC_C` for `ip_a` (`t=1.000000000`), `MAC_D` for `ip_a` (`t=1.100000000`), `MAC_E` for `ip_b` (`t=1.200000000`). `MAC_M` sends `3` replies (`opcode=2`) at exact `+2.000000000 s`: `t=3.000000000` (`psrc=ip_a, pdst=ip_c, hwdst=MAC_C`), `t=3.100000000` (`psrc=ip_a, pdst=ip_d, hwdst=MAC_D`), `t=3.200000000` (`psrc=ip_b, pdst=ip_e, hwdst=MAC_E`).
+- **Expected Findings**: `[]`.
+- **Spec Sentence**: `SPEC.md` §6.2.6 (`arp_spoofing`, Exact Trigger Rule #2) & §6.1.6b: *"Solicited if a request on the same `vlan_ctx` in the inclusive window `[reply_ts - 2.0 s, reply_ts]` has `req.pdst == reply.psrc` and (`req.psrc == reply.pdst` or `req.hwsrc == reply.hwdst`)."*
+
+#### `ARPSPOOF-NEG-07`
+- **Purpose**: Hard negative verifying each half of the solicited-reply `or` condition (`req.psrc == reply.pdst` alone, and `req.hwsrc == reply.hwdst` alone) independently marks a reply solicited.
+- **Sequence & Timing**: Untagged. `MAC_A` claims `ip_a` (`t=0.0`), `MAC_B` claims `ip_b` (`t=0.1`). `MAC_C` (`ip_c`) sends `2` requests for `ip_a` (`t=1.0, 1.5`) and `2` for `ip_b` (`t=2.0, 2.5`). `MAC_M` sends `2` replies for `ip_a` (`t=1.1, 1.6`, `pdst=ip_c, hwdst=MAC_D` with `MAC_D != MAC_C`) and `2` replies for `ip_b` (`t=2.1, 2.6`, `pdst=ip_other != ip_c, ip_other != ip_b, hwdst=MAC_C`).
+- **Expected Findings**: `[]`.
+- **Spec Sentence**: `SPEC.md` §6.2.6 (`arp_spoofing`, Exact Trigger Rule #2): *"Solicited if a request on the same `vlan_ctx` in the inclusive window `[reply_ts - 2.0 s, reply_ts]` has `req.pdst == reply.psrc` and (`req.psrc == reply.pdst` or `req.hwsrc == reply.hwdst`)."*
+
 ---
 
 ### 3.7 `vlan_double_tag` (`DTAG`)
@@ -737,6 +785,18 @@ High Precision, Recall, and F1 on the `held-out` suite measure **conformance bet
 - **Seed Randomizes**: `C`, `DNS_S`, `sport`s, `txid`s.
 - **Expected Findings**: `[("dns_failure", f"{C}|split.example.test|TIMEOUT")]`.
 
+#### `DNS-POS-05`
+- **Purpose**: Trigger `dns_failure` when a client sends a DNS query from source port `53` (`sport=53, dport=53`).
+- **Sequence & Timing**: IPv4 `C <-> DNS_S` over UDP: `C` sends `1` query (`qr=0, sport=53, dport=53`, `A` for `port53.example.test`) at `t=0.0`; `DNS_S` replies `SERVFAIL` (`qr=1, sport=53, dport=53`, matching `txid` and question) at `t=20 ms`.
+- **Expected Findings**: `[("dns_failure", f"{C}|port53.example.test|SERVFAIL")]`.
+- **Spec Sentence**: `SPEC.md` §6.2.11 (`dns_failure`, Exact Trigger Rule): *"Query tracking (`qr == 0`, `dport == 53`, `qdcount >= 1`) ... Response matching (`qr == 1`, `sport == 53`)"*.
+
+#### `DNS-POS-06`
+- **Purpose**: Trigger `dns_failure` (`TIMEOUT`, `medium`) for a single unanswered query at the exact `5.000000000 s` age boundary.
+- **Sequence & Timing**: Nanosecond capture. IPv4 `C <-> DNS_S` over UDP/53: `C` sends `1` unanswered query (`A` for `exact5s.example.test`) at `t=1.000000000 s`, followed by a `NOERROR` lookup (`ok.example.test`) whose response arrives at `t=6.000000000 s` (`capture_end_ts - q.ts == 5.000000000 s` exact).
+- **Expected Findings**: `[("dns_failure", f"{C}|exact5s.example.test|TIMEOUT")]`.
+- **Spec Sentence**: `SPEC.md` §6.2.11 (`dns_failure`, Exact Trigger Rule — Timeouts) & §6.1.6b: *"Timeouts, at `capture_end_ts`: take the pending, unsuppressed queries that are at least `5.0 s` old, in capture order."*
+
 #### `DNS-NEG-01`
 - **Purpose**: Hard negative for `NOERROR` (with answers), `NODATA` (`NOERROR` + `ancount == 0`), `FORMERR` (`rcode=1`), and `NOTIMP` (`rcode=4`), including `FORMERR` suppressing an earlier unanswered query.
 - **Sequence & Timing**: IPv4 `C <-> DNS_S`: `ok.example.test` (`NOERROR`, `ancount=1`), `empty.example.test` (`NOERROR`, `ancount=0`), `badfmt.example.test` (unanswered query at `t=0`, retry at `t=2` answered with `FORMERR` at `t=2.1` -> suppresses `t=0`!), `unimp.example.test` (`NOTIMP`), capture ends at `t=8.0`.
@@ -780,6 +840,12 @@ High Precision, Recall, and F1 on the `held-out` suite measure **conformance bet
   - `1` TCP/53 segment with `16` `NOERROR` query/response pairs followed by a `17th` `SERVFAIL` query/response in the same TCP segment (17th ignored per 16-message segment cap).
 - **Seed Randomizes**: `C`, `DNS_S`, `txid`s.
 - **Expected Findings**: `[]`.
+
+#### `DNS-NEG-07`
+- **Purpose**: Hard negative for direction-mismatched DNS packets (`qr=1` sent to `dport=53` from `sport != 53`, and `qr=0` sent from `sport=53` to `dport != 53`).
+- **Sequence & Timing**: IPv4 `H1 <-> H2` over UDP: at `t=0.0`, `H1:sport1` sends `1` DNS response (`qr=1, rcode=NOERROR, dport=53`, `A` for `wrongdir.example.test`) to `H2:53`; at `t=0.5`, `H2:53` sends `1` DNS query (`qr=0, sport=53, dport=sport2`, `A` for `replyport.example.test`) to `H1:sport2`; benign UDP packet at `t=7.0 s`.
+- **Expected Findings**: `[]`.
+- **Spec Sentence**: `SPEC.md` §6.2.11 (`dns_failure`, Exact Trigger Rule): *"Query tracking (`qr == 0`, `dport == 53`, `qdcount >= 1`) ... Response matching (`qr == 1`, `sport == 53`)"*.
 
 ---
 
@@ -875,6 +941,7 @@ Every rule, threshold, look-alike, and boundary in [SPEC.md](SPEC.md) Section 6 
 | `tcp_retransmission` | Sub-range containment, merged OOO intervals, SYN-with-payload, wraparound | `RETRANS-POS-02`, `RETRANS-POS-03`, `RETRANS-POS-04` | Covered |
 | `tcp_retransmission` | Look-alikes: keep-alives, OOO fill, mirror `<= 2 ms`, 4-tuple reuse, ZWP, `len==0` | `RETRANS-NEG-03..08` | Covered |
 | `tcp_retransmission` | Blind spot: partial-overlap / coalesced retransmission | `RETRANS-NEG-09` | Covered |
+| `tcp_retransmission` | First segment of 1 byte; repeats at the left edge and between gaps; full or `FIN` segments that resemble probes; probes below `max_seq_end` | `RETRANS-POS-08..12`, `RETRANS-NEG-13` | Covered |
 | `tcp_zero_window` | Trigger `count >= 2` OR `max_duration_s >= 0.1`; below (`0.099999999 s`, `< 0.1 s` tail) | `ZW-POS-01`, `ZW-POS-02`, `ZW-NEG-01`, `ZW-NEG-02` | Covered |
 | `tcp_zero_window` | End-of-capture `unrecovered_at_end`, closed by `RST`, `SYN`/`RST` `window=0` ignored | `ZW-POS-03`, `ZW-POS-04`, `ZW-NEG-03` | Covered |
 | `tcp_zero_window` | Mirror guard & new-connection discard | `ZW-NEG-04`, `ZW-NEG-05` | Covered |
@@ -889,6 +956,7 @@ Every rule, threshold, look-alike, and boundary in [SPEC.md](SPEC.md) Section 6 
 | `arp_spoofing` | Secondary `arp_duplicate_ip` (`A->M->A`) vs none (`A->M`); secondary `arp_gratuitous` | `ARPSPOOF-POS-01..03`, `MIX-02` | Covered |
 | `arp_spoofing` | `2.0 s` request window (`<= 2.0 s` vs `> 2.0 s`), broadcast `eth.dst`, probe reply, proxy-ARP, cross-VLAN | `ARPSPOOF-POS-04`, `ARPSPOOF-POS-05`, `ARPSPOOF-NEG-03..05` | Covered |
 | `arp_spoofing` | Blind spot: single-IP spoofing (`contested_ips_count == 1`) / silent victim | `ARPSPOOF-NEG-01` | Covered |
+| `arp_spoofing` | Three replies at exactly `2.0 s`; `psrc` and `hwsrc` halves of the request match separately | `ARPSPOOF-NEG-06`, `ARPSPOOF-NEG-07` | Covered |
 | `vlan_double_tag` | Trigger `frame_count >= 1` (`0x8100>0x8100`), `0>v2`, 3-tag & 22B cap, `v1>4095` | `DTAG-POS-01..04` | Covered |
 | `vlan_double_tag` | Look-alikes: `0x88A8>0x8100`, `0x88A8>0x88A8`, `0x8100>0x88A8`, single tag, `21` B cap | `DTAG-NEG-01..04` | Covered |
 | `vlan_mismatch` | Trigger `overlapping >= 1` AND (`arp_overlap` OR `interface_vlan_count < 2`); `>= 3` VLANs | `VMIS-POS-01..04` | Covered |
@@ -900,6 +968,7 @@ Every rule, threshold, look-alike, and boundary in [SPEC.md](SPEC.md) Section 6 
 | `dns_failure` | Trigger `failure_count >= 1`: `NXDOMAIN`/`SERVFAIL`/`REFUSED`, `qdcount=0`, normalization, TCP/53 (16-msg cap) | `DNS-POS-01`, `DNS-POS-03`, `DNS-NEG-06` | Covered |
 | `dns_failure` | `TIMEOUT` (`>= 5.0 s` vs `< 5.0 s`), `10.0 s` non-chaining grouping, `qtype` isolation, retry suppression (`<= 10.0 s` vs `> 10.0 s`) | `DNS-POS-02..04`, `DNS-NEG-02`, `DNS-NEG-03` | Covered |
 | `dns_failure` | Look-alikes: `NOERROR`/`NODATA`/`FORMERR`/`NOTIMP`, mDNS/LLMNR/NetBIOS-NS, orphaned/ambiguous, DoT/DoH | `DNS-NEG-01`, `DNS-NEG-04..06` | Covered |
+| `dns_failure` | Client port 53, query exactly `5.0 s` old, wrong-direction messages | `DNS-POS-05`, `DNS-POS-06`, `DNS-NEG-07` | Covered |
 
 ---
 

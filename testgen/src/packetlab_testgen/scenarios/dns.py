@@ -133,6 +133,24 @@ def record_types_are_separate(cap: Capture) -> None:
     cap.expect(FAILURE, f"{dns.client.ip}|split.example.test|TIMEOUT")
 
 
+@scenario("DNS-POS-05", POS, FAILURE)
+def client_uses_port_53(cap: Capture) -> None:
+    dns = resolver(cap)
+    txid = cap.rng.randint(1, 0xFFFF)
+    dns.repeat(0, "port53.example.test", 53, txid)
+    dns.respond(20 * MS, 53, answer(txid, "port53.example.test", SERVFAIL))
+    cap.expect(FAILURE, f"{dns.client.ip}|port53.example.test|SERVFAIL")
+
+
+@scenario("DNS-POS-06", POS, FAILURE, nano=True)
+def exactly_five_seconds_old(cap: Capture) -> None:
+    dns = resolver(cap)
+    dns.ask(SECOND, "exact5s.example.test")
+    port, txid = dns.ask(5900 * MS, "ok.example.test")
+    dns.respond(6 * SECOND, port, answer(txid, "ok.example.test", NOERROR, data=True))
+    cap.expect(FAILURE, f"{dns.client.ip}|exact5s.example.test|TIMEOUT")
+
+
 @scenario("DNS-NEG-01", NEG, FAILURE)
 def other_outcomes(cap: Capture) -> None:
     dns = resolver(cap)
@@ -229,3 +247,13 @@ def not_decodable_as_dns(cap: Capture) -> None:
     tcp.send(t, tcp.client, "PA", framed([query(i + 1, n) for i, n in enumerate(names)]))
     replies = [answer(i + 1, n, SERVFAIL if i == 16 else NOERROR) for i, n in enumerate(names)]
     tcp.send(t + 30 * MS, tcp.server, "PA", framed(replies))
+
+
+@scenario("DNS-NEG-07", NEG, FAILURE)
+def wrong_direction(cap: Capture) -> None:
+    a, b = cap.host(LAN_A), cap.host(WAN)
+    stray = answer(cap.rng.randint(1, 0xFFFF), "wrongdir.example.test", NOERROR, data=True)
+    cap.add(0, udp(cap, a, b, cap.port(), 53, stray))
+    asked = query(cap.rng.randint(1, 0xFFFF), "replyport.example.test")
+    cap.add(500 * MS, udp(cap, b, a, 53, cap.port(), asked))
+    cap.add(7 * SECOND, udp(cap, a, b, cap.port(), 9999, b"benign"))
