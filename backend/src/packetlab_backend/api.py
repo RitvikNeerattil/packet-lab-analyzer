@@ -8,9 +8,7 @@ from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
-from ipaddress import IPv4Address
 from pathlib import Path
-from socket import INADDR_ANY
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -99,7 +97,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 response: Response = error(401)
             else:
                 response = await call_next(request)
-        except RedisError, OperationalError:
+        except (RedisError, OperationalError) as exc:
+            logger.error("Service unavailable (%s)", type(exc).__name__)
             response = error(503)
         except ClientDisconnect:
             response = error(400)
@@ -276,7 +275,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 def main() -> None:
     uvicorn.run(
         create_app(),
-        host=str(IPv4Address(INADDR_ANY)),
+        host="0.0.0.0",  # noqa: S104 - listen on all container interfaces
         proxy_headers=False,
         access_log=False,
     )

@@ -44,7 +44,12 @@ class Admission:
         self.redis = Redis.from_url(
             settings.redis_url.get_secret_value(), socket_connect_timeout=2, socket_timeout=2
         )
-        self.queue = Queue("parse", connection=self.redis, serializer=JSONSerializer)
+        self.queue = Queue(
+            "parse",
+            default_timeout=settings.parse_budget + 30,
+            connection=self.redis,
+            serializer=JSONSerializer,
+        )
 
     def check(self, ip: str) -> None:
         retry = self.redis.eval(RATE_SCRIPT, 1, "uploads:" + ip, self.settings.rate_limit_uploads)
@@ -56,6 +61,15 @@ class Admission:
         if self.queue.count >= self.settings.max_queue_depth:
             raise HTTPException(503)
 
+    def enqueue(self, id: str) -> None:
+        self.queue.enqueue(
+            "packetlab_backend.worker.parse",
+            id,
+            description="Parse capture",
+            result_ttl=0,
+            failure_ttl=300,
+        )
+
     def submit(self, row: dict[str, object]) -> None:
         # Serialize the final capacity check and enqueue across API replicas.
         committed = False
@@ -65,7 +79,7 @@ class Admission:
                 with self.engine.begin() as conn:
                     conn.execute(analyses.insert().values(**row))
                 committed = True
-                self.queue.enqueue("packetlab_backend.worker.parse", row["id"])
+                self.enqueue(str(row["id"]))
         except Exception:
             # After commit the janitor owns recovery, including ambiguous Redis writes.
             if not committed:
