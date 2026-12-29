@@ -54,6 +54,7 @@ def decode(
     p = Packet(index, ts_ns, len(data) if wire_len is None else wire_len)
     if len(data) < 14:
         return p
+    p.eth_dst, p.eth_src = data[:6].hex(":"), data[6:12].hex(":")
     (kind,) = unpack_from("!H", data, 12)
     off = 14
     while kind in (0x8100, 0x88A8) and len(p.vlan_tags) < 2:
@@ -63,7 +64,6 @@ def decode(
         p.vlan_tags += (VlanTag(kind, tci & 4095),)
         off += 4
         kind = next_kind
-    p.eth_dst, p.eth_src = data[:6].hex(":"), data[6:12].hex(":")
     if kind == 0x806:
         if len(data) >= off + 28 and data[off : off + 6] == bytes.fromhex("000108000604"):
             op, sha, spa, tha, tpa = unpack_from("!H6s4s6s4s", data, off + 6)
@@ -75,6 +75,8 @@ def decode(
             return p
         ihl = (data[off] & 15) * 4
         length, ident, frag, ttl, proto = unpack_from("!HHHBB", data, off + 2)
+        # Segmentation offload: the sender's own capture shows 0 for large packets.
+        length = length or p.wire_len - off
         if ihl < 20 or length < ihl or off + ihl > len(data):
             return p
         p.ip_version, p.ip_id, p.ttl = 4, ident, ttl
