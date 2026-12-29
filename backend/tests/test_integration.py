@@ -134,7 +134,7 @@ def test_expiry(client: TestClient, store: Store) -> None:
 def test_recovery(client: TestClient, store: Store) -> None:
     observed = []
 
-    def enqueue(name: str, id: str) -> None:
+    def enqueue(name: str, id: str, **options: object) -> None:
         observed.append(store.lookup(id).status)
         raise ConnectionError
 

@@ -37,13 +37,13 @@ class Settings(BaseSettings):
 
     @property
     def parse_budget(self) -> int:
-        # One busy parser ahead of us, then our own parse and supervisor cleanup.
+        # Deploy at most two workers per parser: one busy job, ours, then cleanup.
         return 2 * self.parse_timeout_seconds + 15
 
     @property
     def explain_budget(self) -> int:
-        # Allow one provider retry and time to commit the answer.
-        return int(2 * self.llm_timeout_seconds) + 30
+        # The provider deadline includes retries. Allow time to commit the answer.
+        return int(self.llm_timeout_seconds) + 30
 
     @field_validator("database_url", "redis_url")
     @classmethod

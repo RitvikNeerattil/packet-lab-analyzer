@@ -170,6 +170,9 @@ def run(store: Store, cfg: Settings, id: str, attempt: int) -> None:
                 id,
                 attempt,
                 job_timeout=cfg.explain_budget,
+                description="Explain analysis",
+                result_ttl=0,
+                failure_ttl=300,
             )
     except Exception:
         log.warning("Explanation enqueue failed, leaving fallback for janitor")
@@ -199,9 +202,11 @@ class Broker(BaseSettings):
     redis_url: SecretStr
 
 
-def consume(queue: str) -> None:
+def consume(queue: str, *, burst: bool = False) -> None:
     with Redis.from_url(Broker().redis_url.get_secret_value()) as redis:
-        Worker([queue], connection=redis, serializer=JSONSerializer).work()
+        Worker(
+            [queue], connection=redis, serializer=JSONSerializer, log_job_description=False
+        ).work(burst=burst)
 
 
 def main() -> None:

@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -114,6 +115,9 @@ def test_recover(store: Store, cfg: Settings) -> None:
         store.lookup(expired)
     with store.engine.connect() as conn:
         assert conn.scalar(select(llm_cache.c.reply).where(llm_cache.c.cache_key == key)) is None
+    with store.engine.begin() as conn:
+        conn.execute(update(analyses).where(c.id == queued).values(updated_at=OLD))
+    janitor.sweep(store.engine, cfg)
     admission = Admission(cfg, store.engine)
     try:
         assert sum(job.args[0] == queued for job in admission.queue.jobs) == 1
@@ -126,25 +130,65 @@ def test_real_parser(store: Store, cfg: Settings, monkeypatch: pytest.MonkeyPatc
     monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "engine" / "tests"))
     from test_server import Server
 
-    id, path = add(store)
+    # Keep burst workers away from jobs left by other integration tests.
+    monkeypatch.setenv("REDIS_URL", cfg.redis_url.get_secret_value().rstrip("/") + "/14")
+    cfg = Settings()
+    admission = Admission(cfg, store.engine)
+    id = uuid4().hex
+    store.directory.mkdir(exist_ok=True)
+    path = store.directory / uuid4().hex
     name = sorted(SCENARIOS)[0]
     generate(SCENARIOS[name], instance_seed("dev", name, 0)).write_pcap(
         path, nano=SCENARIOS[name].nano
     )
-    server = Server(cfg.demo_dir, None)
+    server = Server(cfg.demo_dir, None, "")
     try:
         monkeypatch.setenv("PARSER_SOCKET", str(server.socket))
-        worker.parse(id)
+        explain = Queue("explain", connection=admission.redis, serializer=JSONSerializer)
+        assert admission.queue.count == explain.count == 0
+        admission.submit(
+            {
+                "id": id,
+                "storage_name": path.name,
+                "created_at": OLD,
+                "updated_at": OLD,
+                "expires_at": OLD + timedelta(days=1),
+                "size": path.stat().st_size,
+                "delete_hash": bytes(32),
+            }
+        )
+        for queue, timeout in [
+            (admission.queue, cfg.parse_budget + 30),
+            (explain, cfg.explain_budget),
+        ]:
+            (job,) = queue.jobs
+            if queue is explain:
+                assert job.func_name == "packetlab_backend.explainer.job"
+                assert tuple(job.args) == (id, 1)
+            assert (
+                job.args[0] == id
+                and id not in job.id
+                and job.description
+                and id not in job.description
+            )
+            assert job.timeout == timeout and job.result_ttl == 0 and job.failure_ttl == 300
+            code = (
+                "from packetlab_backend.worker import consume; import sys; "
+                "consume(sys.argv[1],burst=True)"
+            )
+            run = subprocess.run(  # noqa: S603
+                [sys.executable, "-c", code, queue.name],
+                capture_output=True,
+                timeout=45,
+                check=True,
+            )
+            output = run.stdout + run.stderr
+            assert job.id.encode() in output and id.encode() not in output
+            assert not path.exists()
+            if queue is admission.queue:
+                assert store.lookup(id).status == "explaining"
     finally:
         server.stop()
-    assert not path.exists() and store.lookup(id).status == "explaining"
-    admission = Admission(cfg, store.engine)
-    try:
-        queue = Queue("explain", connection=admission.redis, serializer=JSONSerializer)
-        job = next(j for j in queue.jobs if tuple(j.args) == (id, 1))
-        assert job.func_name == "packetlab_backend.explainer.job"
-        job.func(*job.args)
-    finally:
         admission.redis.close()
     row = store.lookup(id, result=True)
     assert row.status == "done" and row.result["summary"]["packets_parsed"] > 0
@@ -157,3 +201,17 @@ def test_lost_parser(store: Store) -> None:
     worker.parse(id)
     assert store.lookup(id).error_code == "PARSER_UNAVAILABLE"
     assert not path.exists()
+
+
+def test_bad_file_does_not_block_expiry(store: Store, cfg: Settings) -> None:
+    bad, blocked = add(store)
+    good, removable = add(store)
+    blocked.unlink()
+    blocked.mkdir()
+    with store.engine.begin() as conn:
+        conn.execute(update(analyses).where(c.id.in_([bad, good])).values(expires_at=OLD))
+    janitor.sweep(store.engine, cfg)
+    assert not removable.exists()
+    for id in (bad, good):
+        with pytest.raises(LookupError):
+            store.lookup(id)
