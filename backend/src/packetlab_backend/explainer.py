@@ -7,7 +7,7 @@ from typing import Any
 
 from pydantic import Field, PositiveInt, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import URL, Engine, create_engine, make_url, select
+from sqlalchemy import URL, Engine, create_engine, func, make_url, select
 from sqlalchemy.dialects.postgresql import insert
 
 from .explain.providers import PROVIDERS, Provider, ProviderName
@@ -84,7 +84,12 @@ class DatabaseCache:
 def run(engine: Engine, settings: ExplainerSettings, id: str, attempt: int) -> bool:
     """Explain one stored result. False if the analysis was deleted or taken over meanwhile."""
     c = analyses.c
-    query = select(c.result).where(c.id == id, c.attempt == attempt, c.status == "explaining")
+    query = select(c.result).where(
+        c.id == id,
+        c.attempt == attempt,
+        c.status == "explaining",
+        c.expires_at > func.now(),
+    )
     with engine.connect() as conn:
         stored = conn.scalar(query)
     if stored is None:

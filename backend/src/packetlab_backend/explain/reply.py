@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Mapping, Sequence
+from ipaddress import ip_address
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -23,7 +24,8 @@ probably share a cause.
 Rules:
 - Use only the given facts. A finding shows a symptom, so name likely causes as possibilities.
 - Tokens such as HOST_1, MAC_2, NAME_1 and OID_1 stand for real addresses, names and trap ids. \
-Copy them exactly where you mean that device or name. Never invent a token, an address or a link.
+Copy them exactly where you mean that device or name. Never invent a token, an address, a \
+domain name or a link.
 - Severity is already decided. Do not dispute it.
 - Prefer commands that exist on common systems, and say what result to look for.
 - Plain text only, without Markdown.
@@ -52,9 +54,30 @@ SCHEMA: dict[str, Any] = {
 }
 
 TOKEN = re.compile(r"(?i)(?<![a-z0-9_])(?:HOST|MAC|NAME|OID)_[0-9]\w*")
-# Addresses and links can only be made up, because none were sent.
+# Addresses and links can only be made up, because none were sent. IPv4, MAC and links here.
 INVENTED = re.compile(
-    r"(?i)://|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)|(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}"
+    r"""(?ix) :// | (?<![\w.])www\.
+    | (?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)
+    | (?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}
+    | (?<![\w.])[0-9a-f]{4}(?:\.[0-9a-f]{4}){2}(?!\.?\w)
+    """
+)
+IPV6 = re.compile(r"(?i)(?<![\w:])(?=[0-9a-f]*:[0-9a-f]*:)[0-9a-f:]+")
+# "example.com" is a name but "resolv.conf" and "tcp.analysis.flags" are not. Only the last label
+# can tell them apart, so this knows the common endings. Replies are shown as plain text, which
+# leaves a missed name harmless to click.
+DOTTED = re.compile(r"(?i)(?<![\w./-])(?:[\w-]+\.)+([a-z]{2,24})(?![\w-])(/?)")
+ENDINGS = frozenset(
+    (
+        *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "name", "dev", "app"),
+        *("cloud", "online", "site", "top", "xyz", "test", "example", "invalid", "localhost"),
+        *("local", "lan", "home", "internal", "corp", "arpa"),
+    )
+)
+NOT_COUNTRIES = frozenset(["gz", "id", "js", "ko", "md", "py", "rc", "sh", "so"])
+# Control characters (PostgreSQL refuses NUL) and marks that reorder the text around them.
+UNPRINTABLE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 
 type Prose = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
@@ -90,6 +113,24 @@ def user_message(facts: Sequence[Facts], total_findings: int) -> str:
     return json.dumps(content, sort_keys=True, separators=(",", ":"))
 
 
+def _invented(text: str) -> bool:
+    if INVENTED.search(text):
+        return True
+    for candidate in IPV6.findall(text):
+        for value in (candidate, candidate.removesuffix(":")):
+            try:
+                ip_address(value)
+            except ValueError:
+                continue
+            return True
+    for match in DOTTED.finditer(text):
+        ending = match[1].lower()
+        country = len(ending) == 2 and ending not in NOT_COUNTRIES
+        if match[2] or country or ending in ENDINGS:
+            return True
+    return False
+
+
 def accept(text: str, count: int, known: Mapping[str, str]) -> Reply:
     """Parse an answer to `count` findings, or raise RejectedReply."""
     try:
@@ -101,7 +142,9 @@ def accept(text: str, count: int, known: Mapping[str, str]) -> Reply:
     for part in reply.texts():
         if any(token not in known for token in TOKEN.findall(part)):
             raise RejectedReply("unknown token")
-        if INVENTED.search(part):
+        if UNPRINTABLE.search(part):
+            raise RejectedReply("control characters")
+        if _invented(part):
             raise RejectedReply("invented address or link")
     return reply
 

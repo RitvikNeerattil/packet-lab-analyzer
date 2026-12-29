@@ -4,6 +4,7 @@ Unknown fields are refused, every list and string has a limit, and a finding's k
 agree with its evidence. SPEC sections 6.2, 7 and 8.2 define the content.
 """
 
+import re
 from ipaddress import ip_address
 from typing import Annotated, Literal
 
@@ -35,16 +36,29 @@ def _canonical_endpoint(value: str) -> str:
     return value
 
 
+def _vlan_path(value: str) -> str:
+    """ "untagged", or one or two non-zero VLAN ids as the engine writes them."""
+    if value != "untagged":
+        vids = value.split(".")
+        if len(vids) > 2 or not all(re.fullmatch("[1-9][0-9]{0,3}", vid) for vid in vids):
+            raise ValueError("not a VLAN path")
+        if any(int(vid) > 4095 for vid in vids):
+            raise ValueError("not a VLAN id")
+    return value
+
+
 type Ip = Annotated[str, Field(max_length=45), AfterValidator(_canonical_ip)]
 type Endpoint = Annotated[str, Field(max_length=53), AfterValidator(_canonical_endpoint)]
 type Mac = Annotated[str, Field(pattern=r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")]
 type Name = Annotated[str, Field(max_length=1024, pattern=r"^[!-~]*$")]
-type Vlans = Annotated[str, Field(pattern=r"^(untagged|[0-9]{1,4}(\.[0-9]{1,4})?)$")]
+type Vlans = Annotated[str, Field(max_length=9), AfterValidator(_vlan_path)]
 type Tpid = Literal["0x8100", "0x88a8"]
 type Port = Annotated[int, Field(ge=0, le=65535)]
 type Vid = Annotated[int, Field(ge=0, le=4095)]
 type Count = Annotated[int, Field(ge=0, le=2**53)]
-type Seconds = Annotated[float, Field(ge=0, le=2**53, allow_inf_nan=False)]
+# A pcapng interface may shift its 64-bit tick count by any signed 64-bit number of seconds.
+type Timestamp = Annotated[float, Field(ge=-(2**63), le=2**65, allow_inf_nan=False)]
+type Seconds = Annotated[float, Field(ge=0, le=2**65, allow_inf_nan=False)]
 type Text = Annotated[str, Field(max_length=2048, pattern=r"^[ -~]*$")]
 type UpTo5[T] = Annotated[list[T], Field(max_length=5)]
 type UpTo10[T] = Annotated[list[T], Field(max_length=10)]
@@ -60,8 +74,8 @@ class Retransmission(Strict):
     total_data_segments: Count
     retransmission_rate: Annotated[float, Field(ge=0, le=1)]
     retransmitted_bytes: Count
-    first_retrans_ts: Seconds
-    last_retrans_ts: Seconds
+    first_retrans_ts: Timestamp
+    last_retrans_ts: Timestamp
     sample_seqs: UpTo5[Annotated[int, Field(ge=0, lt=2**32)]]
 
 
@@ -71,15 +85,15 @@ class ZeroWindow(Strict):
     total_duration_s: Seconds
     max_duration_s: Seconds
     unrecovered_at_end: bool
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 class RstStorm(Strict):
     total_rst_count: Count
     peak_10s_count: Count
-    peak_window_start_ts: Seconds
-    peak_window_end_ts: Seconds
+    peak_window_start_ts: Timestamp
+    peak_window_end_ts: Timestamp
     distinct_dst_ips: Count
     distinct_dst_ports: Count
     sample_dsts: UpTo5[Endpoint]
@@ -91,8 +105,8 @@ class DuplicateIp(Strict):
     alternation_count: Count
     claim_counts_by_mac: Tally[Mac]
     vlan_contexts: UpTo10[Vlans]
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 class ArpOpcodes(Strict):
@@ -104,8 +118,8 @@ class GratuitousArp(Strict):
     mac: Mac
     total_garp_count: Count
     peak_10s_count: Count
-    peak_window_start_ts: Seconds
-    peak_window_end_ts: Seconds
+    peak_window_start_ts: Timestamp
+    peak_window_end_ts: Timestamp
     ips_announced: UpTo10[Ip]
     opcodes: ArpOpcodes
 
@@ -117,8 +131,8 @@ class Spoofing(Strict):
     unsolicited_reply_count: Count
     total_claims_by_mac: Count
     vlan_contexts: UpTo10[Vlans]
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 class DoubleTag(Strict):
@@ -128,8 +142,8 @@ class DoubleTag(Strict):
     inner_tpid: Tpid
     frame_count: Count
     src_macs: UpTo10[Mac]
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 class VlanMismatch(Strict):
@@ -138,8 +152,8 @@ class VlanMismatch(Strict):
     overlapping_ips: UpTo10[Ip]
     arp_overlap: bool
     packet_counts_by_vlan: Tally[Vlans]
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 class ReservedVlan(Strict):
@@ -147,8 +161,8 @@ class ReservedVlan(Strict):
     frame_count: Count
     src_macs: UpTo10[Mac]
     tpids: UpTo10[Tpid]
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 type StandardTrap = Literal[
@@ -170,8 +184,8 @@ class SnmpTrap(Strict):
     pdu_types: UpTo5[Literal["Trap-PDU", "SNMPv2-Trap", "InformRequest"]]
     trap_count: Count
     uses_default_community: bool
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 type QueryType = Annotated[str, Field(pattern=r"^([A-Z]{1,10}|TYPE[0-9]{1,5})$")]
@@ -185,16 +199,16 @@ class DnsFailure(Strict):
     server_ips: UpTo5[Ip]
     failure_count: Count
     raw_query_count: Count
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
 
 
 class _Finding(Strict):
     key: Annotated[str, Field(max_length=2048)]
     severity: Literal["high", "medium", "low"]
     title: Text
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
     count: Count
     evidence_truncated: bool
 
@@ -329,8 +343,8 @@ class Summary(Strict):
     packets_parsed: Count
     total_wire_bytes: Count
     duration_s: Seconds
-    first_ts: Seconds
-    last_ts: Seconds
+    first_ts: Timestamp
+    last_ts: Timestamp
     link_types: Annotated[list[Literal["Ethernet"]], Field(max_length=1)]
     out_of_order_timestamps: Count
     finding_counts_by_severity: SeverityCounts
@@ -378,14 +392,14 @@ class Conversation(Strict):
     bytes_a_to_b: Count
     bytes_b_to_a: Count
     total_bytes: Count
-    start_ts: Seconds
-    end_ts: Seconds
+    start_ts: Timestamp
+    end_ts: Timestamp
 
 
 class Bucket(Strict):
     index: Annotated[int, Field(ge=0, lt=120)]
-    start_ts: Seconds
-    end_ts: Seconds
+    start_ts: Timestamp
+    end_ts: Timestamp
     packets: Count
     bytes: Count
     anomaly_events: Count
