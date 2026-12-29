@@ -1,0 +1,51 @@
+{
+  "bad-day": {
+    "title": "Everything at once",
+    "description": "All of the faults from the other demos in one busy capture, with all 11 finding types.",
+    "expected_highlights": [
+      "All 11 finding types"
+    ]
+  },
+  "slow-file-transfer": {
+    "title": "Slow file transfer",
+    "description": "Users say that copying files takes forever. One download loses packets, and one backup server keeps telling its sender to wait.",
+    "expected_highlights": [
+      "TCP retransmissions",
+      "TCP zero window"
+    ]
+  },
+  "arp-spoofing": {
+    "title": "Someone in the middle",
+    "description": "A device on the office network claims to be both the gateway and a client.",
+    "expected_highlights": [
+      "ARP spoofing",
+      "Duplicate IP address",
+      "Gratuitous ARP"
+    ]
+  },
+  "vlan-mixup": {
+    "title": "VLAN mix-up",
+    "description": "A printer shows up in two VLANs, and some frames carry tags they should not have. Correct provider tagging is mixed in and should not be reported.",
+    "expected_highlights": [
+      "VLAN mismatch",
+      "Double tagging",
+      "Reserved VLAN ID"
+    ]
+  },
+  "switch-outage": {
+    "title": "Switch outage",
+    "description": "A link fails. The switch sends SNMP traps, connections are refused and DNS lookups fail until the link is back.",
+    "expected_highlights": [
+      "SNMP traps",
+      "TCP reset storm",
+      "DNS failures"
+    ]
+  },
+  "healthy-office": {
+    "title": "Healthy office network",
+    "description": "Ordinary web, DNS, ARP and SNMP polling traffic. Nothing should be reported.",
+    "expected_highlights": [
+      "No findings"
+    ]
+  }
+}
