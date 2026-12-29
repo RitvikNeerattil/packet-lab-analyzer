@@ -130,18 +130,27 @@ way to name another capture, let alone read one.
 
 The server is PID 1 in its container and handles one job at a time:
 
-1. Fork a child. The child closes the listening socket and keeps only the capture
-   descriptor (checked to be a regular file, read-only) and an output pipe.
-2. The child sets rlimits: CPU seconds, address space, file size 0, open files, no
-   core dump. Then it runs the engine.
+1. Start a **new program image** (`fork` then `exec`), so the job does not inherit a
+   copy of the server's memory, which may still hold the previous result. The job
+   gets two descriptors, the capture (checked to be a regular file, read-only) and
+   an output pipe, and an empty environment.
+2. Before reading a byte of the capture, the job sets rlimits (CPU seconds, address
+   space, file size 0, open files, no core dump) and `no_new_privs`, finishes its
+   imports, then installs a seccomp filter. The filter denies sockets, starting or
+   signalling processes, `ptrace` and its relatives, System V and POSIX IPC, and
+   opening, creating or renaming anything for writing. It also refuses unexpected
+   CPU architectures. If the filter cannot be installed, the job fails.
 3. The server relays bounded output and enforces the wall clock limit.
 4. After every job the server sends `SIGKILL` to every other process in the
-   container and reaps them, so nothing survives into the next job.
+   container and reaps until none remain. If it cannot confirm that, it exits, and
+   the container is replaced before another job is accepted.
 
-The kernel ignores signals sent to PID 1 from inside its own namespace, so a child
-cannot kill the server, and the server marks itself non-dumpable so a child with the
-same uid cannot attach to it or read its descriptors. Throughput scales by running
-more parser containers, not by sharing one.
+The kernel drops signals sent to PID 1 from inside its own namespace unless PID 1
+installed a handler, and the server installs none. It also marks itself
+non-dumpable, so a process with the same uid cannot attach to it or read its
+descriptors. Consecutive jobs are tested for leftover results, files, IPC objects
+and processes. Throughput scales by running more parser containers, not by sharing
+one.
 
 The reply is newline-delimited JSON: progress events followed by one `result` or
 `error`. The worker treats that stream as hostile too. It caps the size, validates
@@ -199,7 +208,7 @@ whole. Nothing queries inside them, and normalising would add joins without a us
 | Reading other people's results | 128-bit random ids, no listing endpoint, `Referrer-Policy: no-referrer`, `Cache-Control: no-store` |
 | Deleting other people's results | Separate delete token, stored hashed, compared in constant time |
 | Path traversal | Filenames ignored; storage names are random, unrelated to the analysis id, and never leave the server |
-| One capture reading another | The parser holds a single descriptor and no upload mount; all processes are killed between jobs |
+| One capture reading another | The job holds a single descriptor, has no upload mount, starts from a clean program image and runs under a seccomp filter; all processes are killed between jobs |
 | Lost or duplicated jobs | The database row is the record of intent; the janitor re-enqueues or fails stuck rows; writes require the current attempt number |
 | Prompt injection through packet contents | No attacker-controlled strings in the prompt; schema-validated reply |
 | Credentials in traffic | SNMP community strings are never stored; payloads are never copied into findings |

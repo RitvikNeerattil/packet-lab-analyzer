@@ -128,8 +128,8 @@ When a capture contains more than `MAX_PACKETS` (default `1,000,000`) packets, t
 ## 5. Non-Functional Requirements
 
 ### 5.1 Security
-- **NFR-SEC-1**: The `parser` container shall have no network interfaces other than loopback (`lo`), read-only root filesystem, dropped Linux capabilities, non-root user execution, memory limit (default `1 GB`), and PID limit (default `64`).
-- **NFR-SEC-2**: Each parse job runs in a fresh child process with `RLIMIT_AS` (default `512 MB`), `RLIMIT_CPU` (default `120 s`), and a parent-enforced wall-clock kill timeout (`120 s` default).
+- **NFR-SEC-1**: The `parser` container shall have no network interfaces other than loopback (`lo`), read-only root filesystem, dropped Linux capabilities, non-root user execution, memory limit (default `1.5 GB`), and PID limit (default `64`).
+- **NFR-SEC-2**: Each parse job runs in a fresh child process (a new program image, not a bare fork) with `RLIMIT_AS` (default `1 GB`), `RLIMIT_CPU` (default `120 s`), and a parent-enforced wall-clock kill timeout (`120 s` default).
 - **NFR-SEC-3**: RQ workers shall use `JSONSerializer` exclusively; `pickle` deserialization is forbidden.
 - **NFR-SEC-4**: SNMP community strings are treated as credentials and shall never be persisted to disk/DB, emitted in API responses, logged, or passed to the LLM.
 - **NFR-SEC-5**: Frontend rendering shall rely on standard React text binding (no `dangerouslySetInnerHTML`) to prevent XSS from mapped-back DNS names or filenames.
@@ -201,7 +201,7 @@ This section defines the normative contract between the **detector implementatio
 - Copies are discarded by all three TCP detectors before any state changes. They still count in traffic statistics.
 
 #### 6.1.6a VLAN Tags and VLAN Context
-- At most two tags are read. TPIDs `0x8100`, `0x88a8` are recognised. A frame with an incomplete tag, or with a third tag, is not decoded above L2; its first two tags are still inspected by the VLAN detectors.
+- At most two tags are read, and only complete ones: the first needs 18 captured Ethernet bytes and the second 22, including the EtherType that follows. A missing VID is never inferred. TPIDs `0x8100`, `0x88a8` are recognised. A frame with an incomplete tag, or with a third tag, is not decoded above L2; its first two tags are still inspected by the VLAN detectors.
 - `vlan_ctx` is the ordered path of non-zero VIDs joined with `.` (for example `10`, or `10.20` for customer VLAN 20 inside service VLAN 10), or `untagged` when there is none.
 
 #### 6.1.6b Time Arithmetic
@@ -558,7 +558,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
   - **Query tracking** (`qr == 0`, `dport == 53`, `qdcount >= 1`): only the first question is used. Pending queries are keyed by `(proto, client_ip, client_port, server_ip, server_port, txid, qname, qtype)`. A repeat of a pending key keeps the first timestamp and increments `raw_query_count`.
   - **Response matching** (`qr == 1`, `sport == 53`): a response consumes the pending query with the same key. If the response has no question section, it consumes the pending query on the same 5-tuple and txid only if there is **exactly one**, and takes its name and type. A response with no match, or an ambiguous one, is ignored: a capture that starts mid-exchange says nothing about what the client asked.
   - **Error counting**: a matched response with rcode 2 (`SERVFAIL`), 3 (`NXDOMAIN`) or 5 (`REFUSED`) increments `failure_count` for `"<client_ip>|<qname>|<rcode>"`.
-  - **Answered retries**: a *retry group* is `(client_ip, qname, qtype)`. When any query in the group is matched by a response (any rcode), every pending query in the group that was first sent `0..10.0 s` **before that query was sent** is suppressed for timeout purposes, however late the answer came. Suppressed queries stay matchable.
+  - **Answered retries**: a *retry group* is `(client_ip, qname, qtype)`. When any query in the group is matched by a response (any rcode), every pending query in the group that comes **earlier in capture order** than the matched query, and was first sent `0..10.0 s` before it, is suppressed for timeout purposes, however late the answer came. Suppressed queries stay matchable.
   - **Timeouts**, at `capture_end_ts`: take the pending, unsuppressed queries that are at least `5.0 s` old, in capture order. Within a retry group, the first starts an event; queries sent within `10.0 s` of the event's **first** query belong to it, and the next one starts a new event. Events never chain. Each event adds 1 to `failure_count` of `"<client_ip>|<qname>|TIMEOUT"`. Example: queries at 0, 9 and 18 s with capture end at 24 s make two events.
   - **Trigger**: `failure_count >= 1` for any `(client_ip, qname, rcode_or_TIMEOUT)`.
 - **Severity Rule**:
@@ -617,17 +617,27 @@ Every table keyed by capture contents is bounded. These limits are shared by the
 | --- | --- |
 | Packets analysed | 1,000,000 |
 | Largest frame | 262,144 bytes |
-| Directional TCP flows | 100,000 |
+| TCP connections (both directions together) | 50,000 |
 | Sequence intervals per direction / in total | 128 / 500,000 |
 | Conversations | 100,000 |
 | Hosts | 50,000 |
 | Tracked keys per ARP, VLAN, SNMP, DNS or RST table | 50,000 |
+| Set members (MACs, IPs, VLANs) across all entries of one table | 200,000 |
+| Events held in sliding windows, per detector | 200,000 |
+| Findings held per detector before ranking | 10,000 |
 | ARP requests held for matching | 50,000 |
 | DNS name / OID length | 255 bytes / 64 arcs |
 
 When a table is full, new keys are ignored, existing keys keep updating, and `warnings` gains a stable code: `STATS_INCOMPLETE:<table>` or `DETECTOR_INCOMPLETE:<type>`. For statistics, `total_*` counts are then lower bounds.
 
-Missing state can **hide** a finding from any detector, which the warning discloses. For three rules it could also **invent** one, because they rely on something being absent: `arp_spoofing` (no matching request), `vlan_mismatch` (no interface address) and `dns_failure` with `TIMEOUT` (no answer). Those findings are not emitted at all once their state is incomplete. Other findings stand, since what was counted did happen.
+Missing state can **hide** a finding, which the warning discloses. It must never **invent** one:
+
+- TCP state is allocated for both directions of a connection at once, so a tracked flow always has its peer's window and ACK state. Segments of untracked connections are ignored by the retransmission and zero-window detectors.
+- `arp_spoofing` is not emitted once ARP requests have been lost, `vlan_mismatch` once any of its memberships have been lost, and `dns_failure` with `TIMEOUT` once a DNS query has been lost.
+- After a DNS query has been lost, responses without a question section are ignored, because their match can no longer be proved unique.
+- Everything else rests on events that were actually counted, and stands.
+
+All tables at their limits together, plus decoding and the final result, must fit in the child's address-space limit. A test fills them simultaneously and checks this.
 
 Accuracy fixtures must stay within the limits. Overflow behaviour is tested separately.
 
@@ -981,6 +991,6 @@ GPT reviewed the document before any code was written and raised 15 points. The 
 
 | Point | Reviewer proposed | Decision | Reason |
 | --- | --- | --- | --- |
-| Parser isolation between jobs | Per-job PID and mount namespaces and a cgroup | The parser gets no upload mount. The worker opens the file and passes the read-only descriptor over the socket. The supervisor is PID 1 and kills every other process after each job. | Creating namespaces needs privileges the container should not hold. Passing one descriptor removes access to other files altogether. |
-| Detector state overflow | Discard all output of that detector | Discard only findings that depend on absence (7.2) | Counted events did happen, and hiding them helps nobody. |
+| Parser isolation between jobs | Per-job PID and mount namespaces and a cgroup | The parser gets no upload mount. The worker opens the file and passes the read-only descriptor over the socket. Each job is a freshly executed process under a seccomp filter. The supervisor is PID 1 and kills every other process after each job. | Creating namespaces needs privileges the container should not hold. Passing one descriptor removes access to other files altogether. |
+| Detector state overflow | Discard all output of that detector | Discard only findings that lost state could have invented (7.2) | Counted events did happen, and hiding them helps nobody. |
 | Deletion during a parse | Wait for the job to stop | Return at once and discard the late result | The data is already unreachable, and the wait could last up to the parse limit. |
