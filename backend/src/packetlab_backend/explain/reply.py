@@ -70,8 +70,12 @@ INVENTED = re.compile(
 # A last label with a digit or an underscore, as in "net.ipv4.tcp_rmem", cannot end a host name.
 DOTTED = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
 ENDS_A_NAME = re.compile(r"(?:xn--|[^\W\d_]{2,}(?![^\W-]))")
-FILES = frozenset(["cap", "cfg", "conf", "exe", "ini", "log", "pcap", "pcapng", "txt"])
-# Display filter fields that a host name could look like.
+FILES = frozenset(
+    ["cap", "cfg", "conf", "exe", "gz", "ini", "log", "pcap", "pcapng", "service", "txt"]
+)
+# What follows the host in a link: a port, a path, a query or a fragment.
+LINK_TAIL = re.compile(r"\.?(?::\d|[/\\?#][^\s/])")
+# Display filter fields and kernel settings that a host name could look like.
 FIELDS = frozenset(
     (
         *("arp.duplicate-address-detected", "arp.duplicate-address-frame", "arp.isannouncement"),
@@ -82,27 +86,39 @@ FIELDS = frozenset(
         *("dns.flags.response", "dns.flags.tc", "dns.flags.truncated", "dns.id"),
         *("dns.qry.class", "dns.qry.name", "dns.qry.type", "dns.resp.name", "dns.resp.ttl"),
         *("dns.resp.type", "dns.time"),
+        *("dhcp.option.dhcp", "dhcp.option.hostname"),
         *("eth.addr", "eth.dst", "eth.dst.ig", "eth.dst.lg", "eth.ig", "eth.lg", "eth.src"),
         *("eth.src.ig", "eth.src.lg", "eth.type"),
         *("frame.len", "frame.number", "frame.protocols", "frame.time"),
         *("icmp.code", "icmp.type", "icmpv6.code", "icmpv6.type"),
         *("ip.addr", "ip.dst", "ip.flags", "ip.flags.df", "ip.flags.mf", "ip.flags.rb"),
-        *("ip.host", "ip.id", "ip.len", "ip.proto", "ip.src", "ip.ttl", "ip.version"),
+        *(
+            "ip.checksum",
+            "ip.host",
+            "ip.id",
+            "ip.len",
+            "ip.proto",
+            "ip.src",
+            "ip.ttl",
+            "ip.version",
+        ),
         *("ipv6.addr", "ipv6.dst", "ipv6.hlim", "ipv6.nxt", "ipv6.src"),
+        *("net.ipv4.conf.all.forwarding", "net.ipv6.conf.all.forwarding"),
         *("snmp.community", "snmp.version"),
         *("tcp.ack", "tcp.analysis", "tcp.analysis.flags", "tcp.analysis.retransmission"),
         *("tcp.connection.fin", "tcp.connection.rst", "tcp.connection.syn", "tcp.dstport"),
         *("tcp.flags", "tcp.flags.ack", "tcp.flags.fin", "tcp.flags.push", "tcp.flags.reset"),
         *("tcp.flags.syn", "tcp.len", "tcp.port", "tcp.seq", "tcp.srcport", "tcp.stream"),
-        *("tcp.window",),
-        *("udp.dstport", "udp.length", "udp.port", "udp.srcport", "udp.stream"),
+        *("tcp.checksum", "tcp.payload", "tcp.window"),
+        *("udp.checksum", "udp.dstport", "udp.length", "udp.port", "udp.srcport", "udp.stream"),
         *("vlan.etype", "vlan.id", "vlan.priority"),
     )
 )
 LOCAL_PATH = re.compile(
     r"(?<![\w/.:-])(?:/(?:etc|opt|proc|run|sys|tmp|usr|var)|\.|~)(?:/[\w.-]*\w)+(?![\w-])/?"
 )
-IDEOGRAPHIC_DOTS = str.maketrans("\u3002\uff61", "..")
+# The variation selectors only choose how an emoji is drawn.
+FOLDED = str.maketrans({"\u3002": ".", "\uff61": ".", "\ufe0e": None, "\ufe0f": None})
 # Control characters (PostgreSQL refuses NUL), invisible marks, some of which reorder the text
 # around them, lone surrogates and unusual line breaks.
 UNPRINTABLE = frozenset(["Cc", "Cf", "Cs", "Zl", "Zp"])
@@ -146,19 +162,22 @@ def _unprintable(text: str) -> bool:
 
 def _invented(text: str) -> bool:
     # Wide digits and the other dots that a browser accepts in names count as the plain ones.
-    text = normalize("NFKC", text.translate(IDEOGRAPHIC_DOTS))
-    if INVENTED.search(text):
+    text = normalize("NFKC", text.translate(FOLDED))
+    # A mark that did not merge with its letter would split a name in two.
+    if INVENTED.search(text) or any(category(char).startswith("M") for char in text):
         return True
     text = LOCAL_PATH.sub(" ", text)
     for match in DOTTED.finditer(text):
         name = match[0].lower()
+        ending = name.rpartition(".")[2].strip("_-")
+        if not ENDS_A_NAME.match(ending):
+            continue
         # "ip.src/ip.dst" is a pair of fields, but "ip.id/login" is a link.
         after = DOTTED.match(text, match.end() + 1)
-        links = text.startswith("/", match.end()) and text[match.end() + 1 :][:1].strip()
-        if name in FIELDS and (not links or (after and after[0].lower() in FIELDS)):
-            continue
-        ending = name.rpartition(".")[2].strip("_-")
-        if ENDS_A_NAME.match(ending) and (links or ending not in FILES):
+        pair = text.startswith("/", match.end()) and after and after[0].lower() in FIELDS
+        link = LINK_TAIL.match(text, match.end()) and not (pair and name in FIELDS)
+        user = text[: match.start()].endswith("@")
+        if link or user or (name not in FIELDS and ending not in FILES):
             return True
     return False
 
