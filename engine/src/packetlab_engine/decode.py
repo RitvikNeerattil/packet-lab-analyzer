@@ -7,7 +7,6 @@ from struct import unpack_from
 from .applayer import application
 from .model import Arp, Limits, Packet, Tcp, VlanTag
 
-
 DEFAULTS = Limits()
 
 
