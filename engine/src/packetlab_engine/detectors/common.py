@@ -19,6 +19,27 @@ def severity(high: bool, medium: bool = True) -> Severity:
     return Severity.HIGH if high else Severity.MEDIUM if medium else Severity.LOW
 
 
+# DNS names and trap ids come from the evidence, since a name may itself contain the "|" that
+# separates the parts of a key.
+TITLES = {
+    FindingType.TCP_RETRANSMISSION: "TCP retransmissions on {flow}",
+    FindingType.TCP_ZERO_WINDOW: "TCP zero window on {flow}",
+    FindingType.TCP_RST_STORM: "TCP reset storm from {key}",
+    FindingType.ARP_DUPLICATE_IP: "Duplicate IP address {key}",
+    FindingType.ARP_GRATUITOUS: "Gratuitous ARP burst from {key}",
+    FindingType.ARP_SPOOFING: "Possible ARP spoofing by {key}",
+    FindingType.VLAN_DOUBLE_TAG: "Double VLAN tag, {outer_vid} outside {inner_vid}",
+    FindingType.VLAN_MISMATCH: "Host {key} seen in more than one VLAN",
+    FindingType.VLAN_RESERVED_ID: "Reserved VLAN ID {key} in use",
+    FindingType.SNMP_TRAP: "SNMP trap {trap_id} from {agent_ip}",
+    FindingType.DNS_FAILURE: "DNS {rcode} for {qname} from {client_ip}",
+}
+
+
+def title(kind: FindingType, key: str, evidence: dict[str, EvidenceValue]) -> str:
+    return TITLES[kind].format(**{**evidence, "key": key, "flow": key.replace(">", " -> ")})
+
+
 @dataclass(slots=True)
 class Span:
     first: int = 0
@@ -51,9 +72,7 @@ class Span:
             kind,
             key,
             level,
-            kind.value.split("_", 1)[0].upper()
-            + " "
-            + kind.value.split("_", 1)[1].replace("_", " "),
+            title(kind, key, fields),
             self.first,
             self.last,
             self.count,

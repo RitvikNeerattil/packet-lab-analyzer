@@ -32,6 +32,7 @@ def test_each_demo_shows_what_it_promises(name: str) -> None:
     findings = result["findings"]
     assert isinstance(findings, list)
     assert {finding["type"] for finding in findings} == FINDINGS[name]
+    assert len({finding["title"] for finding in findings}) == len(findings)
     assert result["warnings"] == []
 
 
