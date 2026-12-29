@@ -1,0 +1,696 @@
+{
+  "summary": {
+    "packets_parsed": 300,
+    "total_wire_bytes": 178033,
+    "duration_s": 4.16818,
+    "first_ts": 1767225600.0,
+    "last_ts": 1767225604.16818,
+    "link_types": [
+      "Ethernet"
+    ],
+    "out_of_order_timestamps": 0,
+    "finding_counts_by_severity": {
+      "high": 1,
+      "medium": 0,
+      "low": 0
+    },
+    "packets_truncated": true
+  },
+  "truncation": {
+    "packets_truncated": true,
+    "protocols_truncated": false,
+    "total_protocols": 6,
+    "talkers_truncated": false,
+    "total_talkers": 10,
+    "conversations_truncated": false,
+    "total_conversations": 10,
+    "findings_truncated": false,
+    "total_findings": 1
+  },
+  "protocols": [
+    {
+      "layer": "L3",
+      "name": "IPv4",
+      "packets": 292,
+      "bytes": 177697,
+      "percent_packets": 97.33
+    },
+    {
+      "layer": "L4",
+      "name": "TCP",
+      "packets": 278,
+      "bytes": 176458,
+      "percent_packets": 92.67
+    },
+    {
+      "layer": "L7",
+      "name": "TLS",
+      "packets": 246,
+      "bytes": 149130,
+      "percent_packets": 82.0
+    },
+    {
+      "layer": "L4",
+      "name": "UDP",
+      "packets": 14,
+      "bytes": 1239,
+      "percent_packets": 4.67
+    },
+    {
+      "layer": "L7",
+      "name": "DNS",
+      "packets": 14,
+      "bytes": 1239,
+      "percent_packets": 4.67
+    },
+    {
+      "layer": "L2",
+      "name": "ARP",
+      "packets": 8,
+      "bytes": 336,
+      "percent_packets": 2.67
+    }
+  ],
+  "talkers": [
+    {
+      "ip": "192.0.2.107",
+      "tx_packets": 107,
+      "rx_packets": 27,
+      "tx_bytes": 77929,
+      "rx_bytes": 1458,
+      "total_packets": 134,
+      "total_bytes": 79387
+    },
+    {
+      "ip": "198.51.100.246",
+      "tx_packets": 27,
+      "rx_packets": 107,
+      "tx_bytes": 1458,
+      "rx_bytes": 77929,
+      "total_packets": 134,
+      "total_bytes": 79387
+    },
+    {
+      "ip": "192.0.2.105",
+      "tx_packets": 90,
+      "rx_packets": 22,
+      "tx_bytes": 68555,
+      "rx_bytes": 1188,
+      "total_packets": 112,
+      "total_bytes": 69743
+    },
+    {
+      "ip": "198.51.100.26",
+      "tx_packets": 22,
+      "rx_packets": 90,
+      "tx_bytes": 1188,
+      "rx_bytes": 68555,
+      "total_packets": 112,
+      "total_bytes": 69743
+    },
+    {
+      "ip": "192.0.2.25",
+      "tx_packets": 32,
+      "rx_packets": 0,
+      "tx_bytes": 27328,
+      "rx_bytes": 0,
+      "total_packets": 32,
+      "total_bytes": 27328
+    },
+    {
+      "ip": "198.51.100.197",
+      "tx_packets": 0,
+      "rx_packets": 32,
+      "tx_bytes": 0,
+      "rx_bytes": 27328,
+      "total_packets": 32,
+      "total_bytes": 27328
+    },
+    {
+      "ip": "192.0.2.8",
+      "tx_packets": 5,
+      "rx_packets": 5,
+      "tx_bytes": 385,
+      "rx_bytes": 550,
+      "total_packets": 10,
+      "total_bytes": 935
+    },
+    {
+      "ip": "203.0.113.208",
+      "tx_packets": 5,
+      "rx_packets": 5,
+      "tx_bytes": 550,
+      "rx_bytes": 385,
+      "total_packets": 10,
+      "total_bytes": 935
+    },
+    {
+      "ip": "192.0.2.64",
+      "tx_packets": 2,
+      "rx_packets": 2,
+      "tx_bytes": 152,
+      "rx_bytes": 152,
+      "total_packets": 4,
+      "total_bytes": 304
+    },
+    {
+      "ip": "203.0.113.77",
+      "tx_packets": 2,
+      "rx_packets": 2,
+      "tx_bytes": 152,
+      "rx_bytes": 152,
+      "total_packets": 4,
+      "total_bytes": 304
+    }
+  ],
+  "conversations": [
+    {
+      "protocol": "TCP",
+      "src_ip": "192.0.2.107",
+      "src_port": 52761,
+      "dst_ip": "198.51.100.246",
+      "dst_port": 443,
+      "packets_a_to_b": 107,
+      "packets_b_to_a": 27,
+      "bytes_a_to_b": 77929,
+      "bytes_b_to_a": 1458,
+      "total_bytes": 79387,
+      "start_ts": 1767225600.0,
+      "end_ts": 1767225604.16818
+    },
+    {
+      "protocol": "TCP",
+      "src_ip": "192.0.2.105",
+      "src_port": 64623,
+      "dst_ip": "198.51.100.26",
+      "dst_port": 443,
+      "packets_a_to_b": 90,
+      "packets_b_to_a": 22,
+      "bytes_a_to_b": 68555,
+      "bytes_b_to_a": 1188,
+      "total_bytes": 69743,
+      "start_ts": 1767225600.7,
+      "end_ts": 1767225604.156571
+    },
+    {
+      "protocol": "TCP",
+      "src_ip": "192.0.2.25",
+      "src_port": 54236,
+      "dst_ip": "198.51.100.197",
+      "dst_port": 8080,
+      "packets_a_to_b": 32,
+      "packets_b_to_a": 0,
+      "bytes_a_to_b": 27328,
+      "bytes_b_to_a": 0,
+      "total_bytes": 27328,
+      "start_ts": 1767225601.0,
+      "end_ts": 1767225604.1
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.8",
+      "src_port": 51571,
+      "dst_ip": "203.0.113.208",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 77,
+      "bytes_b_to_a": 110,
+      "total_bytes": 187,
+      "start_ts": 1767225600.0,
+      "end_ts": 1767225600.02
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.8",
+      "src_port": 58124,
+      "dst_ip": "203.0.113.208",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 77,
+      "bytes_b_to_a": 110,
+      "total_bytes": 187,
+      "start_ts": 1767225601.0,
+      "end_ts": 1767225601.039
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.8",
+      "src_port": 60390,
+      "dst_ip": "203.0.113.208",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 77,
+      "bytes_b_to_a": 110,
+      "total_bytes": 187,
+      "start_ts": 1767225602.0,
+      "end_ts": 1767225602.047
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.8",
+      "src_port": 57837,
+      "dst_ip": "203.0.113.208",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 77,
+      "bytes_b_to_a": 110,
+      "total_bytes": 187,
+      "start_ts": 1767225603.0,
+      "end_ts": 1767225603.035
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.8",
+      "src_port": 63978,
+      "dst_ip": "203.0.113.208",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 77,
+      "bytes_b_to_a": 110,
+      "total_bytes": 187,
+      "start_ts": 1767225604.0,
+      "end_ts": 1767225604.048
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.64",
+      "src_port": 61838,
+      "dst_ip": "203.0.113.77",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 76,
+      "bytes_b_to_a": 76,
+      "total_bytes": 152,
+      "start_ts": 1767225603.0,
+      "end_ts": 1767225603.024
+    },
+    {
+      "protocol": "UDP",
+      "src_ip": "192.0.2.64",
+      "src_port": 55488,
+      "dst_ip": "203.0.113.77",
+      "dst_port": 53,
+      "packets_a_to_b": 1,
+      "packets_b_to_a": 1,
+      "bytes_a_to_b": 76,
+      "bytes_b_to_a": 76,
+      "total_bytes": 152,
+      "start_ts": 1767225604.0,
+      "end_ts": 1767225604.045
+    }
+  ],
+  "timeline_buckets": [
+    {
+      "index": 0,
+      "start_ts": 1767225600.0,
+      "end_ts": 1767225600.1,
+      "packets": 7,
+      "bytes": 1508,
+      "anomaly_events": 0
+    },
+    {
+      "index": 1,
+      "start_ts": 1767225600.1,
+      "end_ts": 1767225600.2,
+      "packets": 3,
+      "bytes": 1523,
+      "anomaly_events": 0
+    },
+    {
+      "index": 2,
+      "start_ts": 1767225600.2,
+      "end_ts": 1767225600.3,
+      "packets": 3,
+      "bytes": 1631,
+      "anomaly_events": 0
+    },
+    {
+      "index": 3,
+      "start_ts": 1767225600.3,
+      "end_ts": 1767225600.4,
+      "packets": 6,
+      "bytes": 2073,
+      "anomaly_events": 0
+    },
+    {
+      "index": 4,
+      "start_ts": 1767225600.4,
+      "end_ts": 1767225600.5,
+      "packets": 3,
+      "bytes": 1362,
+      "anomaly_events": 0
+    },
+    {
+      "index": 5,
+      "start_ts": 1767225600.5,
+      "end_ts": 1767225600.6,
+      "packets": 2,
+      "bytes": 1358,
+      "anomaly_events": 0
+    },
+    {
+      "index": 6,
+      "start_ts": 1767225600.6,
+      "end_ts": 1767225600.7,
+      "packets": 4,
+      "bytes": 2045,
+      "anomaly_events": 0
+    },
+    {
+      "index": 7,
+      "start_ts": 1767225600.7,
+      "end_ts": 1767225600.8,
+      "packets": 7,
+      "bytes": 3324,
+      "anomaly_events": 0
+    },
+    {
+      "index": 8,
+      "start_ts": 1767225600.8,
+      "end_ts": 1767225600.9,
+      "packets": 8,
+      "bytes": 5391,
+      "anomaly_events": 0
+    },
+    {
+      "index": 9,
+      "start_ts": 1767225600.9,
+      "end_ts": 1767225601.0,
+      "packets": 6,
+      "bytes": 3453,
+      "anomaly_events": 0
+    },
+    {
+      "index": 10,
+      "start_ts": 1767225601.0,
+      "end_ts": 1767225601.1,
+      "packets": 9,
+      "bytes": 5549,
+      "anomaly_events": 0
+    },
+    {
+      "index": 11,
+      "start_ts": 1767225601.1,
+      "end_ts": 1767225601.2,
+      "packets": 8,
+      "bytes": 5499,
+      "anomaly_events": 0
+    },
+    {
+      "index": 12,
+      "start_ts": 1767225601.2,
+      "end_ts": 1767225601.3,
+      "packets": 7,
+      "bytes": 4001,
+      "anomaly_events": 0
+    },
+    {
+      "index": 13,
+      "start_ts": 1767225601.3,
+      "end_ts": 1767225601.4,
+      "packets": 9,
+      "bytes": 4563,
+      "anomaly_events": 0
+    },
+    {
+      "index": 14,
+      "start_ts": 1767225601.4,
+      "end_ts": 1767225601.5,
+      "packets": 7,
+      "bytes": 4446,
+      "anomaly_events": 0
+    },
+    {
+      "index": 15,
+      "start_ts": 1767225601.5,
+      "end_ts": 1767225601.6,
+      "packets": 7,
+      "bytes": 5908,
+      "anomaly_events": 0
+    },
+    {
+      "index": 16,
+      "start_ts": 1767225601.6,
+      "end_ts": 1767225601.7,
+      "packets": 8,
+      "bytes": 5690,
+      "anomaly_events": 0
+    },
+    {
+      "index": 17,
+      "start_ts": 1767225601.7,
+      "end_ts": 1767225601.8,
+      "packets": 7,
+      "bytes": 4980,
+      "anomaly_events": 0
+    },
+    {
+      "index": 18,
+      "start_ts": 1767225601.8,
+      "end_ts": 1767225601.9,
+      "packets": 7,
+      "bytes": 5147,
+      "anomaly_events": 0
+    },
+    {
+      "index": 19,
+      "start_ts": 1767225601.9,
+      "end_ts": 1767225602.0,
+      "packets": 8,
+      "bytes": 4384,
+      "anomaly_events": 0
+    },
+    {
+      "index": 20,
+      "start_ts": 1767225602.0,
+      "end_ts": 1767225602.1,
+      "packets": 9,
+      "bytes": 4052,
+      "anomaly_events": 0
+    },
+    {
+      "index": 21,
+      "start_ts": 1767225602.1,
+      "end_ts": 1767225602.2,
+      "packets": 8,
+      "bytes": 5978,
+      "anomaly_events": 0
+    },
+    {
+      "index": 22,
+      "start_ts": 1767225602.2,
+      "end_ts": 1767225602.3,
+      "packets": 7,
+      "bytes": 3337,
+      "anomaly_events": 0
+    },
+    {
+      "index": 23,
+      "start_ts": 1767225602.3,
+      "end_ts": 1767225602.4,
+      "packets": 9,
+      "bytes": 6840,
+      "anomaly_events": 0
+    },
+    {
+      "index": 24,
+      "start_ts": 1767225602.4,
+      "end_ts": 1767225602.5,
+      "packets": 7,
+      "bytes": 5339,
+      "anomaly_events": 0
+    },
+    {
+      "index": 25,
+      "start_ts": 1767225602.5,
+      "end_ts": 1767225602.6,
+      "packets": 8,
+      "bytes": 5251,
+      "anomaly_events": 0
+    },
+    {
+      "index": 26,
+      "start_ts": 1767225602.6,
+      "end_ts": 1767225602.7,
+      "packets": 6,
+      "bytes": 3796,
+      "anomaly_events": 0
+    },
+    {
+      "index": 27,
+      "start_ts": 1767225602.7,
+      "end_ts": 1767225602.8,
+      "packets": 9,
+      "bytes": 6308,
+      "anomaly_events": 0
+    },
+    {
+      "index": 28,
+      "start_ts": 1767225602.8,
+      "end_ts": 1767225602.9,
+      "packets": 6,
+      "bytes": 4138,
+      "anomaly_events": 0
+    },
+    {
+      "index": 29,
+      "start_ts": 1767225602.9,
+      "end_ts": 1767225603.0,
+      "packets": 7,
+      "bytes": 4856,
+      "anomaly_events": 0
+    },
+    {
+      "index": 30,
+      "start_ts": 1767225603.0,
+      "end_ts": 1767225603.1,
+      "packets": 13,
+      "bytes": 4282,
+      "anomaly_events": 1
+    },
+    {
+      "index": 31,
+      "start_ts": 1767225603.1,
+      "end_ts": 1767225603.2,
+      "packets": 7,
+      "bytes": 5471,
+      "anomaly_events": 0
+    },
+    {
+      "index": 32,
+      "start_ts": 1767225603.2,
+      "end_ts": 1767225603.3,
+      "packets": 8,
+      "bytes": 4824,
+      "anomaly_events": 0
+    },
+    {
+      "index": 33,
+      "start_ts": 1767225603.3,
+      "end_ts": 1767225603.4,
+      "packets": 10,
+      "bytes": 6591,
+      "anomaly_events": 0
+    },
+    {
+      "index": 34,
+      "start_ts": 1767225603.4,
+      "end_ts": 1767225603.5,
+      "packets": 6,
+      "bytes": 3883,
+      "anomaly_events": 0
+    },
+    {
+      "index": 35,
+      "start_ts": 1767225603.5,
+      "end_ts": 1767225603.6,
+      "packets": 9,
+      "bytes": 5717,
+      "anomaly_events": 0
+    },
+    {
+      "index": 36,
+      "start_ts": 1767225603.6,
+      "end_ts": 1767225603.7,
+      "packets": 6,
+      "bytes": 3619,
+      "anomaly_events": 0
+    },
+    {
+      "index": 37,
+      "start_ts": 1767225603.7,
+      "end_ts": 1767225603.8,
+      "packets": 8,
+      "bytes": 3973,
+      "anomaly_events": 0
+    },
+    {
+      "index": 38,
+      "start_ts": 1767225603.8,
+      "end_ts": 1767225603.9,
+      "packets": 7,
+      "bytes": 4220,
+      "anomaly_events": 0
+    },
+    {
+      "index": 39,
+      "start_ts": 1767225603.9,
+      "end_ts": 1767225604.0,
+      "packets": 7,
+      "bytes": 5135,
+      "anomaly_events": 0
+    },
+    {
+      "index": 40,
+      "start_ts": 1767225604.0,
+      "end_ts": 1767225604.1,
+      "packets": 11,
+      "bytes": 3632,
+      "anomaly_events": 0
+    },
+    {
+      "index": 41,
+      "start_ts": 1767225604.1,
+      "end_ts": 1767225604.2,
+      "packets": 6,
+      "bytes": 2956,
+      "anomaly_events": 0
+    }
+  ],
+  "warnings": [],
+  "findings": [
+    {
+      "type": "dns_failure",
+      "key": "192.0.2.64|api.example.test|SERVFAIL",
+      "severity": "high",
+      "title": "DNS failure",
+      "first_ts": 1767225603.024,
+      "last_ts": 1767225604.045,
+      "count": 2,
+      "evidence_truncated": false,
+      "evidence": {
+        "client_ip": "192.0.2.64",
+        "qname": "api.example.test",
+        "rcode": "SERVFAIL",
+        "qtypes": [
+          "A"
+        ],
+        "server_ips": [
+          "203.0.113.77"
+        ],
+        "failure_count": 2,
+        "raw_query_count": 2,
+        "first_ts": 1767225603.024,
+        "last_ts": 1767225604.045
+      }
+    }
+  ],
+  "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "created_at": "2026-12-29T17:15:00Z",
+  "expires_at": "2027-01-05T17:15:00Z",
+  "explanation": {
+    "source": "rule_based",
+    "provider": null,
+    "cached": false,
+    "summary": "1 finding in 300 packets over 4.2 seconds (the capture is longer; only its first part was analysed), by severity: 1 high. In order of severity, the capture shows failed DNS lookups.",
+    "per_finding": [
+      {
+        "type": "dns_failure",
+        "key": "192.0.2.64|api.example.test|SERVFAIL",
+        "source": "rule_based",
+        "plain_english": "192.0.2.64 looked up api.example.test at 203.0.113.77 and failed 2 times (SERVFAIL). The server could not complete the lookup. That usually points at the server or at the name servers behind it, not at the client.",
+        "troubleshooting_steps": [
+          "Repeat the lookup against another resolver to see whether only this one fails.",
+          "Repeat it with checking disabled (dig +cd). If that works, DNSSEC validation is failing.",
+          "Check that the server can reach its forwarders or the zone's name servers."
+        ]
+      }
+    ]
+  }
+}

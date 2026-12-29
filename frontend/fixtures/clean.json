@@ -1,0 +1,479 @@
+{
+  "summary": {
+    "packets_parsed": 86,
+    "total_wire_bytes": 46555,
+    "duration_s": 4.643596,
+    "first_ts": 1767225600.0,
+    "last_ts": 1767225604.643596,
+    "link_types": [
+      "Ethernet"
+    ],
+    "out_of_order_timestamps": 0,
+    "finding_counts_by_severity": {
+      "high": 0,
+      "medium": 0,
+      "low": 0
+    },
+    "packets_truncated": false
+  },
+  "truncation": {
+    "packets_truncated": false,
+    "protocols_truncated": false,
+    "total_protocols": 3,
+    "talkers_truncated": false,
+    "total_talkers": 2,
+    "conversations_truncated": false,
+    "total_conversations": 1,
+    "findings_truncated": false,
+    "total_findings": 0
+  },
+  "protocols": [
+    {
+      "layer": "L3",
+      "name": "IPv4",
+      "packets": 86,
+      "bytes": 46555,
+      "percent_packets": 100.0
+    },
+    {
+      "layer": "L4",
+      "name": "TCP",
+      "packets": 86,
+      "bytes": 46555,
+      "percent_packets": 100.0
+    },
+    {
+      "layer": "L7",
+      "name": "TLS",
+      "packets": 86,
+      "bytes": 46555,
+      "percent_packets": 100.0
+    }
+  ],
+  "talkers": [
+    {
+      "ip": "192.0.2.134",
+      "tx_packets": 67,
+      "rx_packets": 19,
+      "tx_bytes": 45529,
+      "rx_bytes": 1026,
+      "total_packets": 86,
+      "total_bytes": 46555
+    },
+    {
+      "ip": "198.51.100.207",
+      "tx_packets": 19,
+      "rx_packets": 67,
+      "tx_bytes": 1026,
+      "rx_bytes": 45529,
+      "total_packets": 86,
+      "total_bytes": 46555
+    }
+  ],
+  "conversations": [
+    {
+      "protocol": "TCP",
+      "src_ip": "192.0.2.134",
+      "src_port": 58270,
+      "dst_ip": "198.51.100.207",
+      "dst_port": 443,
+      "packets_a_to_b": 67,
+      "packets_b_to_a": 19,
+      "bytes_a_to_b": 45529,
+      "bytes_b_to_a": 1026,
+      "total_bytes": 46555,
+      "start_ts": 1767225600.0,
+      "end_ts": 1767225604.643596
+    }
+  ],
+  "timeline_buckets": [
+    {
+      "index": 0,
+      "start_ts": 1767225600.0,
+      "end_ts": 1767225600.1,
+      "packets": 5,
+      "bytes": 1182,
+      "anomaly_events": 0
+    },
+    {
+      "index": 1,
+      "start_ts": 1767225600.1,
+      "end_ts": 1767225600.2,
+      "packets": 3,
+      "bytes": 1523,
+      "anomaly_events": 0
+    },
+    {
+      "index": 2,
+      "start_ts": 1767225600.2,
+      "end_ts": 1767225600.3,
+      "packets": 3,
+      "bytes": 1631,
+      "anomaly_events": 0
+    },
+    {
+      "index": 3,
+      "start_ts": 1767225600.3,
+      "end_ts": 1767225600.4,
+      "packets": 4,
+      "bytes": 1989,
+      "anomaly_events": 0
+    },
+    {
+      "index": 4,
+      "start_ts": 1767225600.4,
+      "end_ts": 1767225600.5,
+      "packets": 3,
+      "bytes": 1362,
+      "anomaly_events": 0
+    },
+    {
+      "index": 5,
+      "start_ts": 1767225600.5,
+      "end_ts": 1767225600.6,
+      "packets": 2,
+      "bytes": 1358,
+      "anomaly_events": 0
+    },
+    {
+      "index": 6,
+      "start_ts": 1767225600.6,
+      "end_ts": 1767225600.7,
+      "packets": 4,
+      "bytes": 2045,
+      "anomaly_events": 0
+    },
+    {
+      "index": 7,
+      "start_ts": 1767225600.7,
+      "end_ts": 1767225600.8,
+      "packets": 2,
+      "bytes": 1515,
+      "anomaly_events": 0
+    },
+    {
+      "index": 8,
+      "start_ts": 1767225600.8,
+      "end_ts": 1767225600.9,
+      "packets": 4,
+      "bytes": 2660,
+      "anomaly_events": 0
+    },
+    {
+      "index": 9,
+      "start_ts": 1767225600.9,
+      "end_ts": 1767225601.0,
+      "packets": 4,
+      "bytes": 2382,
+      "anomaly_events": 0
+    },
+    {
+      "index": 10,
+      "start_ts": 1767225601.0,
+      "end_ts": 1767225601.1,
+      "packets": 2,
+      "bytes": 1620,
+      "anomaly_events": 0
+    },
+    {
+      "index": 11,
+      "start_ts": 1767225601.1,
+      "end_ts": 1767225601.2,
+      "packets": 4,
+      "bytes": 2860,
+      "anomaly_events": 0
+    },
+    {
+      "index": 12,
+      "start_ts": 1767225601.2,
+      "end_ts": 1767225601.3,
+      "packets": 4,
+      "bytes": 1339,
+      "anomaly_events": 0
+    },
+    {
+      "index": 13,
+      "start_ts": 1767225601.3,
+      "end_ts": 1767225601.4,
+      "packets": 3,
+      "bytes": 1866,
+      "anomaly_events": 0
+    },
+    {
+      "index": 14,
+      "start_ts": 1767225601.4,
+      "end_ts": 1767225601.5,
+      "packets": 3,
+      "bytes": 1595,
+      "anomaly_events": 0
+    },
+    {
+      "index": 15,
+      "start_ts": 1767225601.5,
+      "end_ts": 1767225601.6,
+      "packets": 3,
+      "bytes": 2781,
+      "anomaly_events": 0
+    },
+    {
+      "index": 16,
+      "start_ts": 1767225601.6,
+      "end_ts": 1767225601.7,
+      "packets": 3,
+      "bytes": 2353,
+      "anomaly_events": 0
+    },
+    {
+      "index": 17,
+      "start_ts": 1767225601.7,
+      "end_ts": 1767225601.8,
+      "packets": 4,
+      "bytes": 2906,
+      "anomaly_events": 0
+    },
+    {
+      "index": 18,
+      "start_ts": 1767225601.8,
+      "end_ts": 1767225601.9,
+      "packets": 2,
+      "bytes": 2074,
+      "anomaly_events": 0
+    },
+    {
+      "index": 19,
+      "start_ts": 1767225601.9,
+      "end_ts": 1767225602.0,
+      "packets": 4,
+      "bytes": 2093,
+      "anomaly_events": 0
+    },
+    {
+      "index": 20,
+      "start_ts": 1767225602.0,
+      "end_ts": 1767225602.1,
+      "packets": 3,
+      "bytes": 1201,
+      "anomaly_events": 0
+    },
+    {
+      "index": 21,
+      "start_ts": 1767225602.1,
+      "end_ts": 1767225602.2,
+      "packets": 3,
+      "bytes": 2117,
+      "anomaly_events": 0
+    },
+    {
+      "index": 22,
+      "start_ts": 1767225602.2,
+      "end_ts": 1767225602.3,
+      "packets": 3,
+      "bytes": 875,
+      "anomaly_events": 0
+    },
+    {
+      "index": 23,
+      "start_ts": 1767225602.3,
+      "end_ts": 1767225602.4,
+      "packets": 3,
+      "bytes": 2794,
+      "anomaly_events": 0
+    },
+    {
+      "index": 24,
+      "start_ts": 1767225602.4,
+      "end_ts": 1767225602.5,
+      "packets": 1,
+      "bytes": 54,
+      "anomaly_events": 0
+    },
+    {
+      "index": 25,
+      "start_ts": 1767225602.5,
+      "end_ts": 1767225602.6,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 26,
+      "start_ts": 1767225602.6,
+      "end_ts": 1767225602.7,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 27,
+      "start_ts": 1767225602.7,
+      "end_ts": 1767225602.8,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 28,
+      "start_ts": 1767225602.8,
+      "end_ts": 1767225602.9,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 29,
+      "start_ts": 1767225602.9,
+      "end_ts": 1767225603.0,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 30,
+      "start_ts": 1767225603.0,
+      "end_ts": 1767225603.1,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 31,
+      "start_ts": 1767225603.1,
+      "end_ts": 1767225603.2,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 32,
+      "start_ts": 1767225603.2,
+      "end_ts": 1767225603.3,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 33,
+      "start_ts": 1767225603.3,
+      "end_ts": 1767225603.4,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 34,
+      "start_ts": 1767225603.4,
+      "end_ts": 1767225603.5,
+      "packets": 2,
+      "bytes": 109,
+      "anomaly_events": 0
+    },
+    {
+      "index": 35,
+      "start_ts": 1767225603.5,
+      "end_ts": 1767225603.6,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 36,
+      "start_ts": 1767225603.6,
+      "end_ts": 1767225603.7,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 37,
+      "start_ts": 1767225603.7,
+      "end_ts": 1767225603.8,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 38,
+      "start_ts": 1767225603.8,
+      "end_ts": 1767225603.9,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 39,
+      "start_ts": 1767225603.9,
+      "end_ts": 1767225604.0,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 40,
+      "start_ts": 1767225604.0,
+      "end_ts": 1767225604.1,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 41,
+      "start_ts": 1767225604.1,
+      "end_ts": 1767225604.2,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 42,
+      "start_ts": 1767225604.2,
+      "end_ts": 1767225604.3,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 43,
+      "start_ts": 1767225604.3,
+      "end_ts": 1767225604.4,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 44,
+      "start_ts": 1767225604.4,
+      "end_ts": 1767225604.5,
+      "packets": 2,
+      "bytes": 109,
+      "anomaly_events": 0
+    },
+    {
+      "index": 45,
+      "start_ts": 1767225604.5,
+      "end_ts": 1767225604.6,
+      "packets": 0,
+      "bytes": 0,
+      "anomaly_events": 0
+    },
+    {
+      "index": 46,
+      "start_ts": 1767225604.6,
+      "end_ts": 1767225604.7,
+      "packets": 3,
+      "bytes": 162,
+      "anomaly_events": 0
+    }
+  ],
+  "warnings": [],
+  "findings": [],
+  "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "created_at": "2026-12-29T17:15:00Z",
+  "expires_at": "2027-01-05T17:15:00Z",
+  "explanation": {
+    "source": "rule_based",
+    "provider": null,
+    "cached": false,
+    "summary": "No problems were detected in 86 packets over 4.6 seconds. This covers only the checks listed.",
+    "per_finding": []
+  }
+}
