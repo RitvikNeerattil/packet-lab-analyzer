@@ -208,6 +208,32 @@ server-side rendering: nothing here benefits from it, and a static bundle remove
 Node server from the attack surface. The capture's filename and delete token stay in
 the browser's localStorage. The server never stores the filename.
 
+### 4.6 Containers (`compose.yaml`, `docker/`)
+
+Two Python images are built from one Dockerfile. `parser` holds the engine and scapy,
+`backend` holds neither. Base images are pinned by digest.
+
+| Container | Networks | Volumes | Secrets |
+|---|---|---|---|
+| web (nginx) | public, front | none | none |
+| api | front, back | uploads | database, Redis, access key |
+| worker | back | uploads, parser socket | database, Redis |
+| parser | none | parser socket | none |
+| explainer | back, egress | none | database, Redis, LLM key |
+| janitor, migrate | back | uploads (janitor) | database, Redis |
+| postgres, redis | back | database (postgres) | their own |
+
+`front` and `back` are internal networks without a route to the outside. `public` only
+serves the published port and does no masquerading, so nothing gets out through it
+either. That leaves `egress`, which only the explainer joins. All containers run
+without root and capabilities, on a read-only root file system, with memory and process
+limits.
+
+The parser server has to be PID 1 to clean up after a job, so its container gets no init
+process and no health check: the clean-up would kill the check. The worker checks the
+socket instead. nginx logs no requests, because an analysis id is all it takes to read
+an analysis.
+
 ## 5. Data model
 
 | Table | Holds | Lifetime |
