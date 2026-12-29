@@ -1,0 +1,111 @@
+"""The prompt, the shape of the answer, and the checks an answer has to pass."""
+
+import json
+import re
+from collections.abc import Mapping, Sequence
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from .facts import Facts
+
+PROMPT_VERSION = "1"
+
+SYSTEM = """\
+You explain network problems to an IT technician who is not a protocol expert.
+
+You receive findings that a program detected in a packet capture, as JSON. For each finding \
+write what happened and why it matters in two to four plain sentences, then two to five \
+concrete troubleshooting steps, most useful first. Also write a summary of the whole capture \
+in at most four sentences that starts with the most serious problem and says when findings \
+probably share a cause.
+
+Rules:
+- Use only the given facts. A finding shows a symptom, so name likely causes as possibilities.
+- Tokens such as HOST_1, MAC_2, NAME_1 and OID_1 stand for real addresses, names and trap ids. \
+Copy them exactly where you mean that device or name. Never invent a token, an address or a link.
+- Severity is already decided. Do not dispute it.
+- Prefer commands that exist on common systems, and say what result to look for.
+- Plain text only, without Markdown.
+"""
+
+SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "plain_english": {"type": "string"},
+                    "troubleshooting_steps": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["id", "plain_english", "troubleshooting_steps"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["summary", "findings"],
+    "additionalProperties": False,
+}
+
+TOKEN = re.compile(r"(?i)(?<![a-z0-9_])(?:HOST|MAC|NAME|OID)_[0-9]\w*")
+# Addresses and links can only be made up, because none were sent.
+INVENTED = re.compile(
+    r"(?i)://|(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\d)|(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}"
+)
+
+type Prose = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
+type Step = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class RejectedReply(ValueError):
+    """The answer broke a rule. The message never quotes the answer."""
+
+
+class ReplyItem(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    id: int
+    plain_english: Prose
+    troubleshooting_steps: Annotated[list[Step], Field(min_length=1, max_length=8)]
+
+
+class Reply(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    summary: Prose
+    findings: Annotated[list[ReplyItem], Field(max_length=25)]
+
+    def texts(self) -> list[str]:
+        out = [self.summary]
+        for item in self.findings:
+            out += [item.plain_english, *item.troubleshooting_steps]
+        return out
+
+
+def user_message(facts: Sequence[Facts], total_findings: int) -> str:
+    """Canonical JSON, so equal findings give an equal prompt and cache key."""
+    content = {"findings_in_capture": total_findings, "findings": list(facts)}
+    return json.dumps(content, sort_keys=True, separators=(",", ":"))
+
+
+def accept(text: str, count: int, known: Mapping[str, str]) -> Reply:
+    """Parse an answer to `count` findings, or raise RejectedReply."""
+    try:
+        reply = Reply.model_validate_json(text)
+    except ValidationError:
+        raise RejectedReply("schema") from None
+    if sorted(item.id for item in reply.findings) != list(range(1, count + 1)):
+        raise RejectedReply("finding ids")
+    for part in reply.texts():
+        if any(token not in known for token in TOKEN.findall(part)):
+            raise RejectedReply("unknown token")
+        if INVENTED.search(part):
+            raise RejectedReply("invented address or link")
+    return reply
+
+
+def restore(text: str, known: Mapping[str, str]) -> str:
+    """Put the real values back in one pass, so a value that looks like a token stays as it is."""
+    return TOKEN.sub(lambda match: known[match[0]], text)
