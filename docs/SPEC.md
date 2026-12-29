@@ -555,7 +555,7 @@ Every finding uses one of three severity levels: `high`, `medium`, `low`.
 - **Exact Trigger Rule**:
   - Scope: DNS on **UDP port 53**, and on **TCP port 53** by walking complete length-prefixed messages from the start of the segment payload, stopping at the first incomplete one (at most 16 messages per segment).
   - **Exclusions**: Exclude mDNS (port `5353`, `224.0.0.251`, `ff02::fb`), LLMNR (port `5355`, `224.0.0.252`, `ff02::1:3`), and NetBIOS-NS (port `137`).
-  - Normalize `qname`: lowercase ASCII, strip trailing `.`.
+  - Normalize `qname`: lowercase ASCII, strip trailing `.`, escape as in 6.1.1.
   - **Query tracking** (`qr == 0`, `dport == 53`, `qdcount >= 1`): only the first question is used. Pending queries are keyed by `(proto, client_ip, client_port, server_ip, server_port, txid, qname, qtype)`. A repeat of a pending key keeps the first timestamp and increments `raw_query_count`.
   - **Response matching** (`qr == 1`, `sport == 53`): a response consumes the pending query with the same key. If the response has no question section, it consumes the pending query on the same 5-tuple and txid only if there is **exactly one**, and takes its name and type. A response with no match, or an ambiguous one, is ignored: a capture that starts mid-exchange says nothing about what the client asked.
   - **Error counting**: a matched response with rcode 2 (`SERVFAIL`), 3 (`NXDOMAIN`) or 5 (`REFUSED`) increments `failure_count` for `"<client_ip>|<qname>|<rcode>"`.
@@ -652,7 +652,7 @@ Prompts are built only from fixed enumerations, bounded numbers and typed pseudo
 The stored result is capped at 2,000,000 bytes after restoration. If it is larger, LLM text is replaced by rule-based text, then the lowest-ranked findings are dropped and disclosed.
 
 ### 7.4 Timeline Buckets
-Buckets start at the first effective timestamp with a width of 100 ms and are half-open. When a packet falls past bucket 119, adjacent pairs are merged and the width doubles, repeatedly if needed. `anomaly_events` counts each returned finding once, in the bucket holding its `first_ts`. Whether the capture was cut short is learned by probing for one more record after the packet limit, without analysing it.
+Buckets start at the first effective timestamp with a width of 100 ms and are half-open. When a packet falls past bucket 119, adjacent pairs are merged and the width doubles, repeatedly if needed. `anomaly_events` counts each returned finding once, in the bucket holding its `first_ts`. Whether the packet limit truncated the capture (`packets_truncated`) is learned by probing for one more record after the packet limit, without analysing it.
 
 ---
 
@@ -1001,7 +1001,7 @@ GPT reviewed the document before any code was written and raised 15 points. The 
 
 ### 13.2 Ambiguities Settled After the First Measurement
 
-The test plan (Gemini) listed eight rules that could be read in two ways and kept its scenarios clear of them. The detectors (GPT) had to pick one reading of each. The architect (Claude) compared both and settled them. No detector had to change.
+The test plan (Gemini) listed eight rules that could be read in two ways and kept its scenarios clear of them. The detectors (GPT) had to pick one reading of each. The architect (Claude) compared both and settled them. Seven match what the detectors already did. The third needed a fix: the decoder dropped the source MAC of such a frame, so its first tag was never inspected.
 
 | Rule | Settled reading |
 | --- | --- |

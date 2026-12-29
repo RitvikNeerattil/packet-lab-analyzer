@@ -5,7 +5,8 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from packetlab_engine.decode import MirrorGuard, decode
-from packetlab_engine.model import Arp, Dns, Limits, SnmpTrap, Tcp, VlanTag
+from packetlab_engine.detectors.vlan import VLAN
+from packetlab_engine.model import Arp, CaptureWindow, Dns, Limits, SnmpTrap, Tcp, VlanTag
 
 ETH = bytes.fromhex("00005e00530200005e005301")
 IPS = bytes.fromhex("c0000201c6336402")
@@ -67,6 +68,11 @@ def test_vlan_arp() -> None:
     assert not decode(frame[:17]).vlan_tags
     assert decode(frame[:21]).vlan_tags == p.vlan_tags[:1]
     assert not decode(frame[:-1]).arp
+    first_reserved = ETH + bytes.fromhex("81000fff81000014080045")
+    for size, keys in ((17, []), (18, ["4095"]), (21, ["4095"])):
+        detector = VLAN(Limits())
+        detector.on_packet(decode(first_reserved[:size]))
+        assert [f.key for f in detector.finish(CaptureWindow(0, 0))] == keys
     third = decode(ETH + tags + tags[:4] + body)
     assert third.vlan_tags == p.vlan_tags and third.arp is None
 

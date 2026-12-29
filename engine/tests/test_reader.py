@@ -84,11 +84,22 @@ def test_probe(extra: bytes) -> None:
     reader = Reader(BytesIO(header() + record(b"a") + extra), Limits(max_packets=1))
     assert len(list(reader)) == 1
     assert reader.packets_truncated == (len(extra) == 17)
+    assert reader.cut_short == (len(extra) == 16)
 
 
 def test_exact_frame_limit() -> None:
     data = bytes(Limits().max_frame_bytes)
     assert list(Reader(BytesIO(header() + record(data)))) == [Frame(data, 1000000017, 64)]
+
+
+def test_only_the_first_section_header_must_be_whole() -> None:
+    one = section() + block(6, pack("<5I", 0, 0, 0, 1, 1) + b"a\0\0\0")
+    for cut in range(1, 28):
+        reader = Reader(BytesIO(one + one[:cut]))
+        assert len(list(reader)) == 1
+        assert reader.cut_short
+        with pytest.raises(CaptureError):
+            list(Reader(BytesIO(one[:cut])))
 
 
 def test_ng_resolution_and_section_reset() -> None:
