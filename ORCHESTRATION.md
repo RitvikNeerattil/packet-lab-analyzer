@@ -38,6 +38,7 @@ and a placeholder README), which had to exist before a pull request could.
 | 18 | 2026-12-29 | Fix for PR 3 | Claude | Close the hole | Concrete list and tuple types, plus a type test that fails if byte buffers are ever accepted again. |
 | 19 | 2026-12-29 | Re-review of PR 3 | GPT | Prove the hole is closed and the type test would catch it coming back | Approved after restoring the old type and seeing the test fail. Merged by Claude. |
 | 20 | 2026-12-29 | Capture generator framework | Claude | Seeded capture builder, scenario registry, scorer, address audit | Written from the spec only. Scenarios follow Gemini's test plan. |
+| 21 | 2026-12-29 | Parser job sandbox (PR 4, draft) | Claude | Restrict a parser job to a short system call allowlist plus rlimits before it reads a capture | 40 probes passed on the CI Linux kernel. Claude then added control tests showing the same actions succeed without the sandbox. Sent to GPT for security review. |
 
 ## Disagreements
 
