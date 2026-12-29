@@ -128,7 +128,7 @@ When a capture contains more than `MAX_PACKETS` (default `1,000,000`) packets, t
 ## 5. Non-Functional Requirements
 
 ### 5.1 Security
-- **NFR-SEC-1**: The `parser` container shall have no network interfaces other than loopback (`lo`), read-only root filesystem, dropped Linux capabilities, non-root user execution, memory limit (default `1.5 GB`), and PID limit (default `64`).
+- **NFR-SEC-1**: The `parser` container shall have no network interfaces other than loopback (`lo`), read-only root filesystem, dropped Linux capabilities, non-root user execution, memory limit (default `1200 MB`), and PID limit (default `64`).
 - **NFR-SEC-2**: Each parse job runs in a fresh child process (a new program image, not a bare fork) with `RLIMIT_AS` (default `1 GB`), `RLIMIT_CPU` (default `120 s`), and a parent-enforced wall-clock kill timeout (`120 s` default).
 - **NFR-SEC-3**: RQ workers shall use `JSONSerializer` exclusively; `pickle` deserialization is forbidden.
 - **NFR-SEC-4**: SNMP community strings are treated as credentials and shall never be persisted to disk/DB, emitted in API responses, logged, or passed to the LLM.
