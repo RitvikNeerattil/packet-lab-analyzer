@@ -191,7 +191,8 @@ def test_job_starts_with_two_descriptors_and_no_environment(start: Start) -> Non
     # The interpreter keeps the script it runs open. That is this test's stand-in job.
     own_script = [n for n, target in kinds.items() if target.endswith("/job.py")]
     assert len(own_script) <= 1
-    assert sorted(kinds.keys() - set(own_script)) == [0, 1, 2, 3, 4], kinds
+    extra = {n: t for n, t in kinds.items() if n > 4 and n not in own_script}
+    assert not extra, "\n".join(map(str, extra.items()))
     assert [kinds[n] for n in range(3)] == [os.devnull] * 3
     assert kinds[3].endswith("/capture")
     assert kinds[4].startswith("pipe:")
