@@ -5,9 +5,6 @@ description = "Bounded, single-pass pcap analysis engine with measured detection
 requires-python = ">=3.14"
 dependencies = ["scapy>=2.8,<3"]
 
-[project.scripts]
-packetlab = "packetlab_engine.__main__:main"
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
