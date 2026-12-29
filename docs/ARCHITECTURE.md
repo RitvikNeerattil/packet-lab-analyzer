@@ -134,9 +134,10 @@ The server is PID 1 in its container and handles one job at a time:
    copy of the server's memory, which may still hold the previous result. The job
    gets two descriptors, the capture (checked to be a regular file, read-only) and
    an output pipe, and an empty environment.
-2. Before reading a byte of the capture, the job sets rlimits (CPU seconds, address
-   space, file size 0, open files, no core dump) and `no_new_privs`, finishes its
-   imports, then installs a seccomp filter. The filter denies sockets, starting or
+2. Before reading a byte of the capture, the job finishes its imports, makes itself
+   non-dumpable, sets rlimits (CPU seconds, address space, file size 0, open files, no
+   core dump) and `no_new_privs`, then installs a seccomp filter. Imports come first
+   because they are our own code and no capture data has been read yet. The filter denies sockets, starting or
    signalling processes, `ptrace` and its relatives, System V and POSIX IPC, and
    opening, creating or renaming anything for writing. It also refuses unexpected
    CPU architectures. If the filter cannot be installed, the job fails.
