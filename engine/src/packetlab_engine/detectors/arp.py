@@ -1,12 +1,13 @@
 from collections import Counter, deque
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from heapq import nsmallest
 from ipaddress import IPv4Address
 from itertools import islice
 
 from packetlab_engine.model import Arp, CaptureWindow, Finding, FindingType, Limits, Packet
 
-from .common import SECOND, Family, Peak, Span, Windows, first_ten, severity
+from .common import SECOND, Family, Peak, Span, Windows, severity
 
 UNSPECIFIED = str(IPv4Address(0))
 
@@ -24,14 +25,21 @@ class Announcements(Peak):
 
 
 @dataclass(slots=True)
+class Claim:
+    order: int
+    count: int = 0
+
+
+@dataclass(slots=True)
 class Domain(Span):
     previous: str | None = None
     alternations: int = 0
-    claims: dict[str, int] = field(default_factory=dict)
+    claims: dict[str, Claim] = field(default_factory=dict)
 
 
 @dataclass(slots=True)
 class Conflict(Span):
+    order: dict[str, int] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
     contexts: list[str] = field(default_factory=list)
 
@@ -104,12 +112,12 @@ class ARP(Family):
         if mac not in domain.claims:
             if not self.reserve("claims", DUP, SPOOF):
                 return
-            domain.claims[mac] = 0
+            domain.claims[mac] = Claim(self.members["claims"])
         elif domain.previous != mac:
             domain.alternations += 1
         domain.add(ts)
         domain.previous = mac
-        domain.claims[mac] += 1
+        domain.claims[mac].count += 1
         if sender:
             sender.replies[pair] = sender.replies.get(pair, 0) + int(unsolicited)
 
@@ -122,9 +130,11 @@ class ARP(Family):
             row.last = max(row.last, domain.last)
             row.count += domain.alternations
             row.contexts.append(ctx)
-            row.counts.update(domain.claims)
+            for mac, claim in domain.claims.items():
+                row.counts[mac] += claim.count
+                row.order[mac] = min(row.order.get(mac, claim.order), claim.order)
         for ip, row in conflicts.items():
-            macs = first_ten(row.counts)
+            macs = nsmallest(10, row.order, key=row.order.__getitem__)
             row.truncated = len(row.counts) > 10
             yield row.finding(
                 DUP,
@@ -143,7 +153,7 @@ class ARP(Family):
             replies = 0
             ips: dict[str, None] = {}
             contexts: dict[str, None] = {}
-            peers: dict[str, None] = {}
+            peers: dict[str, int] = {}
             for pair, n in sender.replies.items():
                 domain = self.domains[pair]
                 if len(domain.claims) < 2:
@@ -154,10 +164,11 @@ class ARP(Family):
                 ips[pair[1]] = None
                 # At most one of the first twelve is the sender. Keep an
                 # eleventh peer to signal truncation without a quadratic scan.
-                if len(peers) <= 10:
-                    for peer in islice(domain.claims, 12):
-                        if peer != mac:
-                            peers[peer] = None
+                for peer, claim in islice(domain.claims.items(), 12):
+                    if peer != mac:
+                        peers[peer] = min(peers.get(peer, claim.order), claim.order)
+                if len(peers) > 22:
+                    peers = {k: peers[k] for k in nsmallest(11, peers, key=peers.__getitem__)}
             if pairs >= 2 and replies >= 3:
                 span = Span(sender.first, sender.last, replies)
                 yield span.finding(
@@ -166,7 +177,7 @@ class ARP(Family):
                     severity(replies >= 10 or pairs >= 5),
                     attacker_mac=mac,
                     contested_ips=list(ips),
-                    legitimate_peer_macs=list(peers),
+                    legitimate_peer_macs=nsmallest(11, peers, key=peers.__getitem__),
                     unsolicited_reply_count=replies,
                     total_claims_by_mac=sender.count,
                     vlan_contexts=list(contexts),
