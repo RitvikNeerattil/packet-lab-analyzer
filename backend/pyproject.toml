@@ -16,3 +16,6 @@ build-backend = "hatchling.build"
 [project.scripts]
 migrate = "packetlab_backend.migrate:main"
 api = "packetlab_backend.api:main"
+worker = "packetlab_backend.worker:main"
+explainer = "packetlab_backend.worker:explain_main"
+janitor = "packetlab_backend.janitor:main"
