@@ -225,6 +225,8 @@ def handle(conn: socket.socket, config: Config) -> None:
 
 def serve(path: str, config: Config) -> None:
     make_undumpable()
+    # Python handles SIGINT. Without a handler the kernel shields PID 1 from its container.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     sweep()
     Path(path).unlink(missing_ok=True)
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:

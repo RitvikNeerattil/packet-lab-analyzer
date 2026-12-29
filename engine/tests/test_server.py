@@ -253,7 +253,7 @@ def test_job_cannot_signal_or_inspect_the_supervisor(start: Start) -> None:
     server = start(
         "import json, os, signal\n"
         "out = []\n"
-        "for name in ('SIGKILL', 'SIGTERM', 'SIGSTOP', 'SIGUSR1'):\n"
+        "for name in ('SIGKILL', 'SIGTERM', 'SIGINT', 'SIGSTOP', 'SIGUSR1'):\n"
         "    os.kill(1, getattr(signal, name))\n"
         "for name in ('mem', 'environ', 'fd'):\n"
         "    try:\n"
