@@ -57,7 +57,7 @@ def exact_threshold(cap: Capture) -> None:
     tcp = flow(cap)
     seqs = stream(tcp, 0, 297, 100, 50 * MS, jitter=5 * MS)
     for i in range(0, 297, cap.rng.randint(8, 15)):
-        tcp.send(i * 50 * MS + 20 * MS, tcp.server, "A")
+        tcp.send(i * 50 * MS + 20 * MS, tcp.server, "A", ack=seqs[i] + 100)
     resend(tcp, [14_850 * MS, 14_900 * MS, 14_950 * MS], [seqs[k] for k in (10, 100, 200)], 100)
     cap.sort()
     cap.expect(RETRANS, tcp.key(tcp.client))
