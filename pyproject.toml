@@ -1,0 +1,50 @@
+[project]
+name = "packet-lab-analyzer"
+version = "0.1.0"
+description = "Workspace root. See engine/ and backend/."
+requires-python = ">=3.14"
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["engine"]
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6",
+    "mypy>=1.18",
+    "pytest>=9",
+    "pytest-cov>=7",
+    "pytest-timeout>=2.4",
+    "ruff>=0.14",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "SIM", "RUF", "PTH", "C4", "PERF"]
+
+[tool.ruff.lint.per-file-ignores]
+"**/tests/**" = ["S101", "S105", "S106", "S311"]
+"tools/**" = ["S311"]
+
+[tool.mypy]
+python_version = "3.14"
+strict = true
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = ["scapy.*"]
+ignore_missing_imports = true
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+addopts = "-ra --strict-markers --strict-config"
+timeout = 120
+markers = [
+    "integration: needs Postgres and Redis (run in CI)",
+    "linux: needs Linux process features such as rlimits and unix sockets",
+]
