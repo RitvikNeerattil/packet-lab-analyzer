@@ -68,7 +68,7 @@ INVENTED = re.compile(
 # "example.com" is a name but "resolv.conf" and "tcp.analysis.flags" are not. Only the last label
 # can tell them apart, so this knows the common endings. Replies are shown as plain text, which
 # leaves a missed name harmless to click. ".name" is left out because of the field dns.qry.name.
-DOTTED = re.compile(r"(?i)(?<![\w.-])(?:[\w-]+\.)+([a-z]{2,24})(?![\w-])(/?)")
+DOTTED = re.compile(r"(?i)(?<![\w-])([\w-]+)\.(?:[\w-]+\.)*([a-z]{2,24})(?![\w-])(/?)")
 ENDINGS = frozenset(
     (
         *("com", "net", "org", "edu", "gov", "mil", "int", "info", "biz", "dev", "app"),
@@ -77,6 +77,14 @@ ENDINGS = frozenset(
     )
 )
 NOT_COUNTRIES = frozenset(["gz", "id", "js", "ko", "md", "py", "rc", "sh", "so"])
+# First words of display filter fields and kernel settings, as in "ip.src/ip.dst".
+FIELDS = frozenset(
+    (
+        *("arp", "dhcp", "dns", "eth", "frame", "icmp", "icmpv6", "ip", "ipv6", "net", "snmp"),
+        *("tcp", "udp", "vlan"),
+    )
+)
+IDEOGRAPHIC_DOTS = str.maketrans("\u3002\uff61", "..")
 # Control characters (PostgreSQL refuses NUL), invisible marks, some of which reorder the text
 # around them, lone surrogates and unusual line breaks.
 UNPRINTABLE = frozenset(["Cc", "Cf", "Cs", "Zl", "Zp"])
@@ -119,14 +127,16 @@ def _unprintable(text: str) -> bool:
 
 
 def _invented(text: str) -> bool:
-    text = normalize("NFKC", text)  # wide digits and dots count as the plain ones
+    # Wide digits and the other dots that a browser accepts in names count as the plain ones.
+    text = normalize("NFKC", text.translate(IDEOGRAPHIC_DOTS))
     if INVENTED.search(text):
         return True
     for match in DOTTED.finditer(text):
-        ending = match[1].lower()
+        start, ending = match[1].lower(), match[2].lower()
         country = len(ending) == 2 and ending not in NOT_COUNTRIES
-        # "name.word/" starts a link, unless it is the middle of a path such as /etc/cron.daily/
-        link = match[2] and text[: match.start()][-1:] != "/"
+        # "name.word/" starts a link, unless it is part of a path such as /etc/cron.daily/
+        part_of_path = text[: match.start()].endswith("/")
+        link = match[3] and not part_of_path and start not in FIELDS
         if link or country or ending in ENDINGS:
             return True
     return False
