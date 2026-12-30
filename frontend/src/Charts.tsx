@@ -189,6 +189,8 @@ export function Timeline({
         Select a column to filter findings. Drag or Shift-select for a range. Use arrows, Enter and
         Escape with the keyboard.
       </p>
+      {/* Stays after the pointer leaves, and covers nothing. */}
+      <div className="readout">{used && info(active)}</div>
       <div className="plot">
         {axis.map((n) => (
           <div key={n} className="grid" style={{ bottom: (n / max) * 100 + '%' }}>
@@ -263,8 +265,6 @@ export function Timeline({
             </div>
           ))}
         </div>
-        {/* Stays after the pointer leaves, and covers nothing. */}
-        {used && <div className="readout">{info(active)}</div>}
       </div>
       <div className="axis">
         <span>0 s</span>

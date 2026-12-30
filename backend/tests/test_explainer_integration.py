@@ -144,9 +144,7 @@ def test_an_expired_analysis_is_not_sent_anywhere(engine: Engine, fake: FakeProv
     assert (fake.calls, load(engine, id).status) == (0, "explaining")
 
 
-def test_an_answer_postgres_cannot_store_does_not_fail_the_analysis(
-    engine: Engine, fake: FakeProvider
-) -> None:
+def test_an_answer_with_a_nul_byte_falls_back_to_rules(engine: Engine, fake: FakeProvider) -> None:
     id = add(engine)
     fake.summary = "nul \0 byte"
     explainer.job(id, 2)

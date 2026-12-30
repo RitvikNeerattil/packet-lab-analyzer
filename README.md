@@ -10,7 +10,7 @@ matters and what to check next.
 - **Detections**: 11 types of network problem, found by fixed and
   [documented rules](docs/SPEC.md#6-detection-contract), not by a language model.
 - **Explanations**: plain English and troubleshooting steps for every finding. A language
-  model can write them if you configure one. It gets counts and placeholders, never packets,
+  model can write them if you configure one. It gets numbers and placeholders, never packets,
   payloads or addresses.
 - **Hostile files expected**: captures are parsed in a container without network, secrets or
   access to other uploads, and deleted right after parsing.
@@ -79,7 +79,7 @@ flowchart LR
     K <-->|one open file in,<br/>JSON out| P[parser<br/>no network, no secrets]
     K --> D
     D -->|job| X[explainer]
-    X -->|counts and placeholders| L[LLM, optional]
+    X -->|numbers and placeholders| L[LLM, optional]
     J[janitor] -->|deletes expired data| D
 ```
 

@@ -1,6 +1,6 @@
 """Tests of the running Compose stack, from the outside and from inside its containers.
 
-    docker compose up --build --wait
+    RATE_LIMIT_UPLOADS=40 docker compose up --build --wait
     STACK_URL=http://127.0.0.1:8080 uv run pytest e2e
 
 STACK_LLM=1 tests the stack with e2e/compose.llm.yaml instead.
@@ -210,19 +210,25 @@ def test_only_the_explainer_reaches_the_internet() -> None:
     assert re.fullmatch(r"[\d.]+", address), address
     for service in ("api", "worker", "janitor", "parser"):
         assert inside(service, code.format(address=address)) == "no way out", service
-    connect = f"nc -w 4 -z {address} 443 && echo connected || echo no way out"
-    assert "no way out" in docker("compose", "exec", "-T", "web", "sh", "-c", connect)
+    # The web image has no Python. The first call shows that nc can connect at all.
+    connect = "nc -w 4 -z {} 2>/dev/null && echo connected || echo no way out"
+    for target, answer in (("api 8000", "connected"), (f"{address} 443", "no way out")):
+        output = docker("compose", "exec", "-T", "web", "sh", "-c", connect.format(target))
+        assert answer in output.splitlines(), (target, output)
 
 
 @without_llm
 def test_the_parser_comes_back_after_a_crash(http: httpx2.Client) -> None:
-    before = inspect("parser")
+    def starts() -> int:
+        return docker("compose", "logs", "parser").count("parser ready")
+
+    before, started = inspect("parser"), starts()
     subprocess.run(["sudo", "kill", "-9", str(before["State"]["Pid"])], check=True)  # noqa: S603, S607
     deadline = time.monotonic() + 30
     while inspect("parser")["RestartCount"] == before["RestartCount"]:
         assert time.monotonic() < deadline
         time.sleep(0.5)
-    while "parser ready" not in docker("compose", "logs", "--since", "20s", "parser"):
+    while starts() <= started:
         assert time.monotonic() < deadline
         time.sleep(0.5)
     report = result(http, created(http.post("/api/v1/demos/vlan-mixup"))["id"])

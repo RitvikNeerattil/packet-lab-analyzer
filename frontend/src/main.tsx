@@ -86,7 +86,8 @@ function Delete({ target, name }: { target: string; name?: string }) {
         return
       }
       setError(message(e))
-      setManual(true)
+      // Only a refused token is worth typing again. Other errors keep the stored one.
+      if (e instanceof ApiError && e.status === 403) setManual(true)
       setBusy(false)
     }
   }

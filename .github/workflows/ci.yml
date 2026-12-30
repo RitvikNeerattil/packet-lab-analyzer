@@ -128,7 +128,7 @@ jobs:
       - name: Start from a clean clone
         run: docker compose up --build --wait --wait-timeout 180 --quiet-pull
       - run: uv sync --locked --only-group dev
-      - run: uv run --no-sync pytest e2e -v
+      - run: uv run --no-sync pytest e2e -v --junitxml=stack.xml
       - name: Use the real page in a browser
         working-directory: frontend
         run: |
@@ -138,7 +138,15 @@ jobs:
       - name: Explain with a stand-in LLM
         run: |
           docker compose -f compose.yaml -f e2e/compose.llm.yaml up -d --wait --wait-timeout 120
-          STACK_LLM=1 uv run --no-sync pytest e2e -v
+          STACK_LLM=1 uv run --no-sync pytest e2e -v --junitxml=stack-llm.xml
+      - name: Check that every test ran in one of the two setups
+        run: |
+          uv run --no-sync python -c 'import xml.etree.ElementTree as ET
+          def ran(path):
+              cases = ET.parse(path).findall(".//testcase")
+              return {c.get("name") for c in cases if c.find("skipped") is None}, len(cases)
+          (plain, total), (llm, _) = ran("stack.xml"), ran("stack-llm.xml")
+          assert len(plain) == total - 1 and len(llm) == 2 and len(plain | llm) == total'
       - name: Show the logs
         if: failure()
         run: |

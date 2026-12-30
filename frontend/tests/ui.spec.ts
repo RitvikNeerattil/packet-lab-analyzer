@@ -315,6 +315,26 @@ test('a wrong delete token can be corrected', async ({ page }) => {
   await page.getByLabel('Delete token').press('Enter')
   await expect(page).toHaveURL('/')
 })
+test('a delete that failed on the server can be repeated without typing the token', async ({
+  page,
+}) => {
+  await setup(page, 'empty')
+  let failures = 1
+  await page.route('**/api/v1/analyses/*', (route) =>
+    route.request().method() === 'DELETE' && failures-- > 0
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fallback(),
+  )
+  await page.goto('/')
+  await page.getByLabel('Choose capture').setInputFiles(file)
+  await expect(page.getByRole('heading', { name: file.name })).toBeVisible()
+  await page.getByText('Delete analysis').click()
+  await page.getByText('Delete permanently').click()
+  await expect(page.getByRole('dialog').getByRole('alert')).toBeVisible()
+  await expect(page.getByLabel('Delete token')).toHaveCount(0)
+  await page.getByText('Delete permanently').click()
+  await expect(page.getByText(/No analyses saved/)).toBeVisible()
+})
 test('polling survives a server error', async ({ page }) => {
   await setup(page, 'done')
   let failures = 1
@@ -348,25 +368,35 @@ test('every bar of both charts is drawn to scale', async ({ page }) => {
     page.locator(selector).evaluateAll((all) =>
       all.map((bar) => {
         const box = bar.getBoundingClientRect()
+        const share = (100 * box.width) / bar.parentElement!.getBoundingClientRect().width
         const color = getComputedStyle(bar).backgroundColor
-        return { width: box.width, height: box.height, painted: !/^rgba\(.*, 0\)$/.test(color) }
+        return {
+          width: box.width,
+          height: box.height,
+          share,
+          painted: !/^rgba\(.*, 0\)$/.test(color),
+        }
       }),
     )
-  const scaled = (sizes: number[], values: number[]) => {
-    const unit = Math.max(...sizes) / Math.max(...values)
-    sizes.forEach((size, i) => expect(Math.abs(size - values[i] * unit)).toBeLessThan(1))
-  }
   await expect(page.locator('.bucket i').first()).toBeAttached()
   const columns = await bars('.bucket i')
   expect(columns).toHaveLength(all.timeline_buckets.length)
   expect(columns.every((bar) => bar.painted && bar.width >= 1)).toBe(true)
-  scaled(
-    columns.map((bar) => bar.height),
-    all.timeline_buckets.map((bucket) => bucket.packets),
+  const packets = all.timeline_buckets.map((bucket) => bucket.packets)
+  const tallest = Math.max(...columns.map((bar) => bar.height))
+  expect(tallest).toBeGreaterThan(80)
+  columns.forEach((bar, i) =>
+    expect(Math.abs(bar.height - (tallest * packets[i]) / Math.max(...packets))).toBeLessThan(1),
   )
   const rows = await bars('.protocol i')
   expect(rows).toHaveLength(all.protocols.length)
   expect(rows.every((bar) => bar.painted && bar.height >= 1)).toBe(true)
+  const shown = ['L2', 'L3', 'L4', 'L7'].flatMap((layer) =>
+    all.protocols.filter((protocol) => protocol.layer === layer),
+  )
+  rows.forEach((bar, i) =>
+    expect(Math.abs(bar.share - shown[i].percent_packets), shown[i].name).toBeLessThan(0.5),
+  )
 })
 test('the reading of the timeline stays and covers nothing', async ({ page }) => {
   await setup(page, 'done')
@@ -377,8 +407,14 @@ test('the reading of the timeline stays and covers nothing', async ({ page }) =>
   await expect(reading).toContainText('packets')
   await page.getByRole('heading', { name: 'Findings' }).hover()
   await expect(reading).toBeVisible()
-  const [a, b] = [(await reading.boundingBox())!, (await bars.boundingBox())!]
-  expect(a.y + a.height).toBeLessThanOrEqual(b.y)
+  await page.getByRole('button', { name: 'bytes', exact: true }).click()
+  for (const width of [1280, 360]) {
+    await page.setViewportSize({ width, height: 900 })
+    const boxes = [page.locator('#help'), reading, bars].map((part) => part.boundingBox())
+    const [help, text, plot] = (await Promise.all(boxes)).map((box) => box!)
+    expect(text.y).toBeGreaterThanOrEqual(help.y + help.height)
+    expect(text.y + text.height).toBeLessThanOrEqual(plot.y)
+  }
   await bars.focus()
   await bars.press('Enter')
   await expect(bars).toHaveAttribute('aria-valuetext', /, selected$/)

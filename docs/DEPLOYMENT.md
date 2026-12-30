@@ -9,7 +9,8 @@ CI tests the containers on x86-64. ARM is untested.
 ## What you need
 
 - A Linux server with a current Docker Engine (25 or later) and the Compose plugin. The
-  memory limits of all containers add up to about 4 GB.
+  memory limits of all containers add up to about 4 GB, and the system needs some on top. In
+  a test, the idle containers used about 0.5 GB.
 - A DNS name that points to it, and ports 80 and 443 open.
 - Preferably nothing else on the machine. Containers share its kernel, and this service
   opens files from strangers.
@@ -59,11 +60,13 @@ packets.example.org {
 
 With another proxy:
 
+- Run it on the server itself. In a container, it needs the host's network, otherwise it
+  cannot reach `127.0.0.1:8080`.
 - Send the client's address as the only value of `X-Forwarded-For`, and replace whatever the
   client sent (`proxy_set_header X-Forwarded-For $remote_addr;` in nginx). The rate limit
   counts by this address. The web container accepts the header only from the server itself.
-- Allow request bodies as large as `MAX_UPLOAD_BYTES`, and do not store them on disk
-  (`proxy_request_buffering off;` in nginx).
+- Allow request bodies a little larger than `MAX_UPLOAD_BYTES`, and do not store them on disk
+  (`client_max_body_size 52m;` and `proxy_request_buffering off;` in nginx).
 - **Do not log request paths.** They contain the ids of analyses, and an id is all it takes
   to read a result. Caddy does not log requests unless told to. nginx does: use
   `access_log off;`.
@@ -79,7 +82,8 @@ sudo iptables -I DOCKER-USER -d 169.254.169.254 -j DROP
 ```
 
 Such a rule is lost on restart unless you save it, for example with `iptables-persistent`.
-The rule needs Docker's iptables backend, which is the default.
+The rule needs Docker's iptables backend, which is the default. It covers this one address.
+Add a rule for any other internal address that the explainer must not reach.
 
 If you use no LLM, the explainer needs no internet at all. A `compose.override.yaml` next to
 `compose.yaml` closes that door as well:
@@ -101,13 +105,15 @@ is no default, then run `docker compose up --wait`.
 | `openai` | Required | Any compatible server through `LLM_BASE_URL`, such as `https://llm.example.org/v1`. With that setting, the key is optional. |
 | `gemini` | Required | |
 
-**What is sent:** the type, severity, counts and times of up to 25 findings, with
-placeholders such as `HOST_1` for every address, MAC and DNS name. **What is not:** packets,
-payloads, file names, real addresses and names. Counts and times can still tell something
-about your network, so check the terms of the provider.
+**What is sent**, for up to 25 findings: type and severity, counts, stall durations, TCP
+ports, VLAN numbers, DNS record types and results, standard SNMP trap names, and whether a
+trap used a default community. Every address, MAC, DNS name and vendor trap id is replaced
+with a placeholder such as `HOST_1`. **What is not sent:** packets, payloads, file names,
+community strings, dates and times, real addresses and names. The rest can still tell
+something about your network, so check the terms of the provider.
 
-An analysis makes one request, with at most one retry, and none if the answer is in the
-cache. Set a spending limit with the provider anyway.
+An analysis makes one request, and none if the answer is in the cache. With `anthropic`, a
+failed request is repeated once. Set a spending limit with the provider anyway.
 
 If the provider fails, users still get the rule-based text. The reason is in
 `docker compose logs explainer`.
@@ -162,7 +168,8 @@ results that users have deleted. Keep a copy of `.env` in a safe place.
 docker compose exec postgres psql -U packetlab -c '\password packetlab'
 ```
 
-Enter the new password, put it into `.env`, and run `docker compose up --wait`.
+Enter the new password, put it into `.env`, and run `docker compose up --wait`. For the Redis
+password and the access key, changing `.env` and running that command is enough.
 
 ### Remove everything
 
