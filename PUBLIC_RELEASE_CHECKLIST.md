@@ -3,21 +3,22 @@
 Audit of 2026-12-29 and 30 by Claude. The repository was made public on 2026-12-29 on the
 owner's decision, after a first scan and before this full audit.
 
-The scans covered everything GitHub had at `main` commit `631c776`: 127 commits on all
-branches and pull requests, including replaced ones, every version of every file, and the
-text of all pull requests, comments and reviews. Only the pull request that adds this file
-came later. CI scans it for secrets.
+The scans covered all 141 commits pushed up to `d7dc6ba`, the first version of this file, and
+the text of all pull requests, comments and reviews. That includes commits that were later
+replaced or deleted, because GitHub still shows them to anyone who has their hash. They were
+found through the repository's activity log. Gemini repeated the search with its own tools on
+everything that branches and pull requests still point to, and found nothing real either.
 
 ## Results
 
 | Check | Result |
 |---|---|
-| Secrets in the whole history (gitleaks 8.30.1) | One hit: an invented sample token in the first draft of `docs/SPEC.md`. Never a credential. Listed in `.gitleaksignore`. CI scans every pull request. |
+| Secrets in the whole history (gitleaks 8.30.1) | One invented sample token in the first draft of `docs/SPEC.md`, found in two commits. Never a credential. Listed in `.gitleaksignore`. CI scans every pull request. |
 | `.env` files, keys, tokens, databases, logs | None in any commit. Only `.env.example`, without values for secrets. |
 | Large binaries | None. The largest file is a demo capture of 0.7 MB. |
 | IP addresses | Only documentation ranges, protocol constants (such as `0.0.0.0` and multicast groups), the private range used by Compose, the cloud metadata address in the deployment guide, and public resolver addresses and version-like numbers as test strings. |
 | MAC addresses | Only `00:00:5E:00:53:xx`, broadcast, zero and protocol multicast addresses, and one locally administered address in a test. |
-| E-mail addresses | None of a person. Commits use GitHub's noreply address. One invented address is a test string. |
+| E-mail addresses | None of a person. Commits use noreply addresses. Two invented addresses are test strings. |
 | Names | The owner's GitHub name and account, in commits and links. Nothing else. |
 | Local paths, computer names | None. |
 | Demo captures | Six, all made by `testgen/`. Every address in every packet was read back with a separate script. None is outside the documentation ranges, apart from the broadcast and zero MAC addresses. |
