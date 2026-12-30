@@ -211,10 +211,10 @@ def test_only_the_explainer_reaches_the_internet() -> None:
     for service in ("api", "worker", "janitor", "parser"):
         assert inside(service, code.format(address=address)) == "no way out", service
     # The web image has no Python. The first call shows that nc can connect at all.
-    connect = "nc -w 4 -z {} && echo connected || echo no way out"
+    connect = "nc -w 4 -z {} 2>/dev/null && echo connected || echo no way out"
     for target, answer in (("api 8000", "connected"), (f"{address} 443", "no way out")):
         output = docker("compose", "exec", "-T", "web", "sh", "-c", connect.format(target))
-        assert output.strip() == answer, target
+        assert answer in output.splitlines(), (target, output)
 
 
 @without_llm
@@ -228,7 +228,7 @@ def test_the_parser_comes_back_after_a_crash(http: httpx2.Client) -> None:
     while inspect("parser")["RestartCount"] == before["RestartCount"]:
         assert time.monotonic() < deadline
         time.sleep(0.5)
-    while starts() == started:
+    while starts() <= started:
         assert time.monotonic() < deadline
         time.sleep(0.5)
     report = result(http, created(http.post("/api/v1/demos/vlan-mixup"))["id"])
