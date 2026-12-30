@@ -128,7 +128,12 @@ jobs:
       - name: Start from a clean clone
         run: docker compose up --build --wait --wait-timeout 180 --quiet-pull
       - run: uv sync --locked --only-group dev
-      - run: uv run --no-sync pytest e2e -v
+      - run: uv run --no-sync pytest e2e -v --junitxml=stack.xml
+      - name: Reject skipped tests, apart from the one that needs an LLM
+        run: |
+          uv run --no-sync python -c 'import xml.etree.ElementTree as ET
+          report = ET.parse("stack.xml")
+          assert len(report.findall(".//skipped")) == 1 < len(report.findall(".//testcase"))'
       - name: Use the real page in a browser
         working-directory: frontend
         run: |
