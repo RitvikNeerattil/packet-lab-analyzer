@@ -974,6 +974,8 @@ Every rule, threshold, look-alike, and boundary in [SPEC.md](SPEC.md) Section 6 
 
 ## 5. Remaining Ambiguities in SPEC Section 6
 
+All of them have been settled since. The readings that count are in `SPEC.md` section 13.2.
+
 1. **Sections 6.1.5 & 6.2.2 — Direction scope of zero-window discard on bare `SYN`**:
    - *Reading A*: A bare `SYN` (`SYN=1, ACK=0`) with a new ISN starts a new connection on the 4-tuple and discards open zero-window episodes in **both** directions (symmetric with clearing sequence state in both directions and `RST` closing both directions).
    - *Reading B*: It discards an open zero-window episode **only** in the bare `SYN`'s own direction, leaving an open episode in the reverse direction until a `SYN-ACK` or `RST` arrives.

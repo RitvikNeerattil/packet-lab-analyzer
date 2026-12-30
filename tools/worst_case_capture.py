@@ -54,7 +54,7 @@ def dns_name(i: int) -> bytes:
     """254 bytes. Each unusual byte takes four characters when printed."""
     # High bytes only: names are compared in lower case, so letters could collide.
     number = bytes([0x80 | i >> 14, 0x80 | i >> 7 & 127, 0x80 | i & 127])
-    labels = number + b"\0" * 60, b"\0" * 63, b"\0" * 63, b"\0" * 60
+    labels = number + b"\0" * 60, b"\0" * 63, b"\0" * 63, b"\0" * 55, b"test"
     return b"".join(bytes([len(label)]) + label for label in labels) + b"\0"
 
 
