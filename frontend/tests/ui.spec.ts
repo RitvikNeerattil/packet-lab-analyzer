@@ -391,11 +391,12 @@ test('every bar of both charts is drawn to scale', async ({ page }) => {
   const rows = await bars('.protocol i')
   expect(rows).toHaveLength(all.protocols.length)
   expect(rows.every((bar) => bar.painted && bar.height >= 1)).toBe(true)
-  const shares = all.protocols.map((protocol) => protocol.percent_packets).sort((a, b) => a - b)
-  rows
-    .map((bar) => bar.share)
-    .sort((a, b) => a - b)
-    .forEach((share, i) => expect(Math.abs(share - shares[i])).toBeLessThan(0.5))
+  const shown = ['L2', 'L3', 'L4', 'L7'].flatMap((layer) =>
+    all.protocols.filter((protocol) => protocol.layer === layer),
+  )
+  rows.forEach((bar, i) =>
+    expect(Math.abs(bar.share - shown[i].percent_packets), shown[i].name).toBeLessThan(0.5),
+  )
 })
 test('the reading of the timeline stays and covers nothing', async ({ page }) => {
   await setup(page, 'done')
