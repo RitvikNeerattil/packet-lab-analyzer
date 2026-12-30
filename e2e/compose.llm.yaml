@@ -1,0 +1,23 @@
+# Adds a stand-in for an LLM provider, to test the path of an explanation without a real one:
+# docker compose -f compose.yaml -f e2e/compose.llm.yaml up -d --wait
+services:
+  api:
+    environment: { LLM_ENABLED: "true" }
+  explainer:
+    environment:
+      LLM_PROVIDER: openai
+      LLM_MODEL: stand-in
+      LLM_API_KEY: e2e-key-not-a-secret
+      LLM_BASE_URL: http://fake-llm:9000/v1
+    depends_on:
+      fake-llm: { condition: service_healthy }
+  fake-llm:
+    image: python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
+    command: [python, -u, /fake_llm.py]
+    init: true
+    volumes: ["./e2e/fake_llm.py:/fake_llm.py:ro"]
+    networks: [egress]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:9000/', timeout=3)"]
+      start_period: 20s
+      start_interval: 1s

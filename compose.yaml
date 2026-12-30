@@ -1,0 +1,201 @@
+# docker compose up --build --wait, then open http://localhost:8080
+# Settings come from .env, see .env.example. Every setting has a default.
+name: packet-lab-analyzer
+
+x-hardened: &hardened
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 64
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+x-backend: &backend
+  <<: *hardened
+  build: &python
+    context: .
+    dockerfile: docker/python.Dockerfile
+    target: backend
+  image: packetlab-backend
+  init: true
+  mem_limit: 512m
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+  networks: [back]
+  depends_on: &ready
+    migrate: { condition: service_completed_successfully }
+    redis: { condition: service_healthy }
+
+x-settings: &settings
+  DATABASE_URL: &database postgresql://packetlab:${POSTGRES_PASSWORD:-packetlab}@postgres/packetlab
+  REDIS_URL: &redis redis://:${REDIS_PASSWORD:-packetlab}@redis/0
+  UPLOAD_DIR: /uploads
+  DEMO_DIR: /demos
+  MAX_UPLOAD_BYTES: &max-bytes ${MAX_UPLOAD_BYTES:-52428800}
+  MAX_PACKETS: &max-packets ${MAX_PACKETS:-1000000}
+  UPLOAD_TIMEOUT_SECONDS: ${UPLOAD_TIMEOUT_SECONDS:-300}
+  PARSE_TIMEOUT_SECONDS: &parse-timeout ${PARSE_TIMEOUT_SECONDS:-120}
+  LLM_TIMEOUT_SECONDS: &llm-timeout ${LLM_TIMEOUT_SECONDS:-120}
+  RETENTION_DAYS: &retention ${RETENTION_DAYS:-7}
+  RATE_LIMIT_UPLOADS: ${RATE_LIMIT_UPLOADS:-10}
+  MAX_QUEUE_DEPTH: ${MAX_QUEUE_DEPTH:-100}
+  LLM_ENABLED: ${LLM_PROVIDER:+true}
+
+services:
+  web:
+    <<: *hardened
+    build: { context: ., dockerfile: docker/web.Dockerfile }
+    image: packetlab-web
+    mem_limit: 128m
+    ports: ["${WEB_BIND:-127.0.0.1:8080}:8080"]
+    environment:
+      PUBLIC_GATEWAY: ${PUBLIC_GATEWAY:-172.31.250.17}
+    tmpfs: ["/tmp:size=16m,mode=1777", "/etc/nginx/conf.d:size=1m,uid=101,gid=101,mode=0755"]
+    networks: [public, front]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      start_period: 20s
+      start_interval: 1s
+
+  api:
+    <<: *backend
+    command: [api]
+    environment:
+      <<: *settings
+      ACCESS_KEY: ${ACCESS_KEY:-}
+      TRUSTED_PROXY: ${FRONT_SUBNET:-172.31.250.0/28}
+    volumes: ["uploads:/uploads"]
+    networks: [front, back]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/readyz', timeout=3)"]
+      interval: 15s
+      start_period: 30s
+      start_interval: 1s
+
+  # Takes uploads to the parser. Do not run more than two: see "one job at a time" in
+  # docs/ARCHITECTURE.md 4.2 and the time budget in settings.py.
+  worker:
+    <<: *backend
+    command: [worker]
+    environment: *settings
+    group_add: ["10000"]
+    volumes: ["uploads:/uploads", "parser-socket:/run/parser:ro"]
+    healthcheck:
+      # The parser cannot have its own check: it kills every other process in its container.
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect('/run/parser/parser.sock')"]
+      interval: 30s
+      start_period: 30s
+      start_interval: 1s
+    depends_on:
+      <<: *ready
+      parser: { condition: service_started }
+
+  # Reads hostile files. No network, no secrets, no uploads: the worker hands it one open file.
+  # The server must be PID 1, so no init.
+  parser:
+    <<: *hardened
+    build: { <<: *python, target: parser }
+    image: packetlab-parser
+    network_mode: none
+    mem_limit: 1200m
+    memswap_limit: 1200m
+    environment:
+      MAX_UPLOAD_BYTES: *max-bytes
+      MAX_PACKETS: *max-packets
+      PARSE_TIMEOUT_SECONDS: *parse-timeout
+    volumes: ["parser-socket:/run/parser"]
+
+  # The only container that holds the LLM key and the only one that can reach the internet.
+  explainer:
+    <<: *backend
+    command: [explainer]
+    environment:
+      DATABASE_URL: *database
+      REDIS_URL: *redis
+      RETENTION_DAYS: *retention
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_TIMEOUT_SECONDS: *llm-timeout
+    networks: [back, egress]
+
+  janitor:
+    <<: *backend
+    command: [janitor]
+    environment: *settings
+    volumes: ["uploads:/uploads"]
+
+  migrate:
+    <<: *backend
+    command: [migrate]
+    restart: "no"
+    environment: *settings
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    <<: *hardened
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    user: "70:70"
+    mem_limit: 512m
+    pids_limit: 128
+    shm_size: 128m
+    environment:
+      POSTGRES_USER: packetlab
+      POSTGRES_DB: packetlab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-packetlab}
+    tmpfs: ["/tmp:size=16m,mode=1777", "/var/run/postgresql:size=1m,uid=70,gid=70,mode=0775"]
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    networks: [back]
+    healthcheck:
+      # Over TCP, because the first start also runs a temporary server on the socket only.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "packetlab"]
+      interval: 15s
+      start_period: 60s
+      start_interval: 1s
+
+  # Holds queue entries and rate limits only. The database is the record, so nothing is saved.
+  redis:
+    <<: *hardened
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    user: "999:1000"
+    mem_limit: 192m
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-packetlab}
+    command:
+      - sh
+      - -c
+      - exec redis-server --save "" --appendonly no --maxmemory 128mb --requirepass "$$REDISCLI_AUTH"
+    tmpfs: ["/data:size=1m,uid=999,gid=1000,mode=0700"]
+    networks: [back]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 15s
+      start_period: 20s
+      start_interval: 1s
+
+networks:
+  # Serves the published port. Without masquerading nothing inside gets out through it.
+  public:
+    driver_opts: { com.docker.network.bridge.enable_ip_masquerade: "false" }
+    ipam:
+      config:
+        - subnet: ${PUBLIC_SUBNET:-172.31.250.16/28}
+          gateway: ${PUBLIC_GATEWAY:-172.31.250.17}
+  front:
+    internal: true
+    ipam:
+      config: [{ subnet: "${FRONT_SUBNET:-172.31.250.0/28}" }]
+  back: { internal: true }
+  egress: {}
+
+volumes:
+  postgres:
+  uploads:
+  parser-socket:
+    driver_opts: { type: tmpfs, device: tmpfs, o: "size=64k,uid=10002,gid=10000,mode=0750" }

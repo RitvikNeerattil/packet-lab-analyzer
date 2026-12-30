@@ -15,7 +15,7 @@ from sqlalchemy import URL, make_url
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(hide_input_in_errors=True, frozen=True)
+    model_config = SettingsConfigDict(env_ignore_empty=True, hide_input_in_errors=True, frozen=True)
     database_url: SecretStr = Field(repr=False)
     redis_url: SecretStr = Field(repr=False)
     upload_dir: Path

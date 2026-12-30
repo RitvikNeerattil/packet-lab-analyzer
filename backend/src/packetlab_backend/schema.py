@@ -17,8 +17,9 @@ analyses = sa.Table(
     sa.Column("updated_at", sa.DateTime(timezone=True), nullable=False),
     sa.Column("expires_at", sa.DateTime(timezone=True), nullable=False, index=True),
     sa.Column("delete_hash", sa.LargeBinary(32), nullable=False),
-    sa.Column("result", JSONB),
-    sa.Column("explanation", JSONB),
+    # JSONB would lose the order of the evidence.
+    sa.Column("result", sa.JSON),
+    sa.Column("explanation", sa.JSON),
     sa.CheckConstraint("percent BETWEEN 0 AND 100"),
     sa.Index("ix_analyses_recovery", "status", "updated_at"),
 )

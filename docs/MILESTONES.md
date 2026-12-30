@@ -14,7 +14,7 @@ author has reviewed, green CI, and a push. Who did what is in
 | M5 | Frontend | Upload, live status, results, demos, delete; responsive from 360 px; accessibility checks pass |
 | M6 | Compose and end-to-end | `docker compose up` from a clean clone passes a browser test in CI, including checks that the sandbox really is isolated; screenshots come from that run |
 | M7 | Documentation and release | README, deployment guide, changelog, resume notes with measured numbers only |
-| M8 | Pre-public audit, then stop | `PUBLIC_RELEASE_CHECKLIST.md` complete, findings fixed, visibility unchanged |
+| M8 | Pre-public audit, then stop | `PUBLIC_RELEASE_CHECKLIST.md` complete, findings fixed. The repository has been public since 2026-12-29, on the user's decision |
 
 ## Independence rule for the accuracy suite
 

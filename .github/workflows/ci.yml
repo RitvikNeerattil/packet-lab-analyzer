@@ -29,7 +29,7 @@ jobs:
       - run: uv run mypy engine testgen backend
       - name: Check that the frontend fixtures are what the engine makes
         run: uv run python frontend/scripts/fixtures.py && git diff --exit-code -- frontend/fixtures
-      - run: uv run pytest -v -m "not integration and not slow" --cov=packetlab_engine --cov=packetlab_testgen --cov-report=term-missing
+      - run: uv run pytest -v -m "not integration and not slow" --cov=packetlab_engine --cov=packetlab_testgen --cov=packetlab_backend --cov-report=term-missing
 
   backend-integration:
     runs-on: ubuntu-latest
@@ -104,6 +104,50 @@ jobs:
         if: always()
         with:
           name: ui-screenshots
+          path: frontend/screenshots
+          retention-days: 14
+
+  stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      STACK_URL: http://127.0.0.1:8080
+      RATE_LIMIT_UPLOADS: "40"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start from a clean clone
+        run: docker compose up --build --wait --wait-timeout 180 --quiet-pull
+      - run: uv sync --locked --only-group dev
+      - run: uv run --no-sync pytest e2e -v
+      - name: Use the real page in a browser
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps --only-shell chromium
+          npm run e2e:stack
+      - name: Explain with a stand-in LLM
+        run: |
+          docker compose -f compose.yaml -f e2e/compose.llm.yaml up -d --wait --wait-timeout 120
+          STACK_LLM=1 uv run --no-sync pytest e2e -v
+      - name: Show the logs
+        if: failure()
+        run: |
+          docker compose ps -a
+          docker compose logs --no-color --tail 100
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: stack-screenshots
           path: frontend/screenshots
           retention-days: 14
 
