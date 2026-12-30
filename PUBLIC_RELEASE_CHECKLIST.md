@@ -1,11 +1,12 @@
 # Public release checklist
 
-Audit of 2026-12-29 by Claude. The repository was made public the same day on the owner's
-decision, after a first scan and before this full audit.
+Audit of 2026-12-29 and 30 by Claude. The repository was made public on 2026-12-29 on the
+owner's decision, after a first scan and before this full audit.
 
-**Status: draft.** The scans below covered everything on GitHub at commit `007d0e4` and
-earlier, including pull request branches, replaced commits, and the text of all pull
-requests. They have to be repeated when the last pull request is merged.
+The scans covered everything GitHub had at `main` commit `631c776`: 127 commits on all
+branches and pull requests, including replaced ones, every version of every file, and the
+text of all pull requests, comments and reviews. Only the pull request that adds this file
+came later. CI scans it for secrets.
 
 ## Results
 
@@ -14,13 +15,13 @@ requests. They have to be repeated when the last pull request is merged.
 | Secrets in the whole history (gitleaks 8.30.1) | One hit: an invented sample token in the first draft of `docs/SPEC.md`. Never a credential. Listed in `.gitleaksignore`. CI scans every pull request. |
 | `.env` files, keys, tokens, databases, logs | None in any commit. Only `.env.example`, without values for secrets. |
 | Large binaries | None. The largest file is a demo capture of 0.7 MB. |
-| IP addresses | Only documentation ranges, protocol constants (such as `0.0.0.0` and multicast groups), the private range used by Compose, the cloud metadata address in the deployment guide, and public resolver addresses as test strings. |
+| IP addresses | Only documentation ranges, protocol constants (such as `0.0.0.0` and multicast groups), the private range used by Compose, the cloud metadata address in the deployment guide, and public resolver addresses and version-like numbers as test strings. |
 | MAC addresses | Only `00:00:5E:00:53:xx`, broadcast, zero and protocol multicast addresses, and one locally administered address in a test. |
-| E-mail addresses | None of a person. Commits use GitHub's noreply address. |
-| Names | The owner's GitHub name and account, in commits and links. |
+| E-mail addresses | None of a person. Commits use GitHub's noreply address. One invented address is a test string. |
+| Names | The owner's GitHub name and account, in commits and links. Nothing else. |
 | Local paths, computer names | None. |
 | Demo captures | Six, all made by `testgen/`. Every address in every packet was read back with a separate script. None is outside the documentation ranges, apart from the broadcast and zero MAC addresses. |
-| Screenshots | Taken by CI from the running stack with a demo capture. No metadata except color and resolution. |
+| Screenshots | Taken by CI from the running stack with a demo capture. No metadata except color and resolution. One is cropped. |
 | Public sample captures | None used. |
 | Known vulnerabilities (pip-audit, npm audit) | None in 54 Python packages and the npm packages. |
 | CI | Actions pinned by commit, read-only token, no repository secrets, no deploy keys, no webhooks. |

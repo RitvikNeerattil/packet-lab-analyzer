@@ -88,7 +88,9 @@ and a placeholder README), which had to exist before a pull request could.
 | 68 | 2026-12-29 | README, deployment guide, changelog, resume notes | Claude | Same ticket | Written. The commands of the deployment guide were run on a temporary branch in CI. Review pending. |
 | 69 | 2026-12-30 | Reviews of PRs 18 and 19, web interface and Compose stack | Gemini | Re-check of PR 18, first review of PR 19 | Both APPROVE, at 9856561 and 45d403c, and merged. M5 and M6 complete. The notes led to two follow-ups: PR 21 (a server error made the page forget the delete token) and PR 22 (stack tests that could pass for the wrong reason). |
 | 70 | 2026-12-30 | Reviews of PRs 20 and 21, documents and frontend follow-up | Gemini | Check every claim and number against code, CI logs and pull requests | Both APPROVE. PR 21 merged at 1163fca. In PR 20, Gemini found that the deployment guide described the data sent to an LLM incompletely, and that three rows of this log were wrong or out of date. Claude corrected both. |
-| 71 | 2026-12-30 | Review of PR 22, stack tests | Gemini | Would each test fail if the property broke? | CHANGES REQUESTED at 2bdf85e: Claude had added a guard against skipped tests to one of two test runs, and the run with the LLM stand-in could still have been skipped unnoticed. Fixed by Claude at a15a661, re-check running. |
+| 71 | 2026-12-30 | Review of PR 22, stack tests | Gemini | Would each test fail if the property broke? | CHANGES REQUESTED at 2bdf85e: Claude had added a guard against skipped tests to one of two test runs, and the run with the LLM stand-in could still have been skipped unnoticed. Fixed by Claude, APPROVE at a15a661, merged. |
+| 72 | 2026-12-30 | Re-check of PR 20, documents | Gemini | Check the corrections against code and pull requests | APPROVE at db62add, merged. M7 complete. |
+| 73 | 2026-12-30 | Release audit (M8) | Claude | Scan everything on GitHub for secrets and private data, check licences, dependencies and settings | Nothing real found, history not rewritten. Results in PUBLIC_RELEASE_CHECKLIST.md. Choosing a licence and the repository settings are left to the owner. Review pending. |
 
 ## Disagreements
 
