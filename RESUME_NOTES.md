@@ -36,10 +36,10 @@ nginx, Docker Compose, GitHub Actions, pytest, Hypothesis, Playwright.
 | Detection precision and recall | 1.00 and 1.00 (395 of 395 expected findings, no false positives) on 610 **synthetic** held-out captures | `docs/accuracy/held-out.json`, checked by CI |
 | Test scenarios | 122 | same |
 | Injected detector bugs that the accuracy suite notices | 224 of 394 (56.9%) | `tools/mutate_detectors.py` |
-| Automated tests | 921: 864 Python, 57 frontend (49 of them in a browser) | CI run 52635614094 |
+| Automated tests | 922: 864 Python, 58 frontend (50 of them in a browser) | CI run 52712034415 |
 | Statement coverage | 81% of engine and backend, 88% with the capture generator | same run, job `python` |
 | Processing time | 100,000 packets, 46.1 MB, in 1.99 s (median of 5 runs, 1.74 to 2.17 s) | `tools/bench_analysis.py` on an Intel Core i5-13600K, Windows 11, without container and sandbox |
-| Peak address space with all tables full | 713 MB, with a limit of 1 GB | CI run 52635614094, job `limits` |
+| Peak address space with all tables full | 713 MB, with a limit of 1 GB | CI run 52712034415, job `limits` |
 
 How to state them fairly:
 

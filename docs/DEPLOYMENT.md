@@ -105,12 +105,14 @@ is no default, then run `docker compose up --wait`.
 | `openai` | Required | Any compatible server through `LLM_BASE_URL`, such as `https://llm.example.org/v1`. With that setting, the key is optional. |
 | `gemini` | Required | |
 
-**What is sent**, for up to 25 findings: type and severity, counts, stall durations, TCP
-ports, VLAN numbers, DNS record types and results, standard SNMP trap names, and whether a
-trap used a default community. Every address, MAC, DNS name and vendor trap id is replaced
-with a placeholder such as `HOST_1`. **What is not sent:** packets, payloads, file names,
-community strings, dates and times, real addresses and names. The rest can still tell
-something about your network, so check the terms of the provider.
+**What is sent**, for up to 25 findings: type and severity, counts and rates, stall
+durations, TCP ports, VLAN numbers and tag types, DNS record types and results, SNMP
+versions, message types and standard trap names, and yes/no facts such as whether a trap
+used a default community. The total number of findings is sent as well. Every address, MAC,
+DNS name and vendor trap id is replaced with a placeholder such as `HOST_1`. **What is not
+sent:** packets, payloads, file names, community strings, dates and times, real addresses
+and names. The rest can still tell something about your network, so check the terms of the
+provider.
 
 An analysis makes one request, and none if the answer is in the cache. With `anthropic`, a
 failed request is repeated once. Set a spending limit with the provider anyway.
